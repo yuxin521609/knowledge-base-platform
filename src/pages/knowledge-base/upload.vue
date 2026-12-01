@@ -1,0 +1,313 @@
+<script lang="ts" setup>
+import type { Candidate, KnowledgeDocument, KnowledgeType, SampleFile } from "./types"
+import { useRoute, useRouter } from "vue-router"
+import { completeExtraction, getDocument, getDocumentTypeTemplates, getSampleFiles, getTaxonomy, reviewCandidate, startExtraction, uploadDocument } from "./api"
+import { knowledgeTypes } from "./constants"
+import { getKnowledgeRole } from "./role"
+
+defineOptions({ name: "KnowledgeBaseUpload" })
+
+const route = useRoute()
+const router = useRouter()
+const role = getKnowledgeRole()
+const isMock = import.meta.env.VITE_KB_MOCK !== "false"
+const step = ref(0)
+const doc = ref<KnowledgeDocument>()
+const samples = ref<SampleFile[]>([])
+const taxonomy = ref<Record<string, string[]>>({})
+const selectedFile = ref<File>()
+const fileName = ref("")
+const fileSize = ref("")
+const type = ref("常规报告")
+const scenes = ref<string[]>(["月度运行分析"])
+const tags = ref<string[]>([])
+const newTag = ref("")
+const selectedTypes = ref<KnowledgeType[]>([])
+const editingId = ref("")
+const editText = ref("")
+const busy = ref(false)
+const progressIndex = ref(0)
+const extractionStages = [
+  "解析文档结构（段落、表格）",
+  "识别段落：现象 / 原因 / 证据 / 数据",
+  "按九大类因素体系打标签",
+  "与已有知识去重",
+  "生成候选知识单元"
+]
+let progressTimer: number | undefined
+
+function stopProgress() {
+  if (progressTimer !== undefined) window.clearInterval(progressTimer)
+  progressTimer = undefined
+}
+
+onBeforeUnmount(stopProgress)
+
+const templates = ref<Record<string, KnowledgeType[]>>({
+  "常规报告": ["研判案例", "事实结论"],
+  "专题报告": ["分析方法", "因素机理"],
+  "领导问答": ["问答对"],
+  "常态分析": ["因素机理"]
+})
+const fromDocument = typeof route.query.documentId === "string"
+const fromNew = route.query.from === "new"
+const backLabel = fromNew ? "返回选择方式" : "返回文档库"
+
+function goBack() {
+  return router.push(fromNew ? "/knowledge-base/new" : { path: "/knowledge-base", query: { tab: "documents" } })
+}
+
+const currentRole = ({ fj: "福建省级库", qz: "泉州市 → 福建省级库", md: "蒙东省级库", cf: "赤峰市 → 蒙东省级库", hq: "通用库（总部）", ex: "通用库（专家贡献需总部确认）" })[role]
+const confirmedCount = computed(() => doc.value?.candidates.filter(item => item.status === "confirmed").length || 0)
+const pendingCount = computed(() => doc.value?.candidates.filter(item => item.status === "pending").length || 0)
+
+getTaxonomy().then(({ data }) => { taxonomy.value = data })
+getDocumentTypeTemplates().then(({ data }) => {
+  templates.value = data
+  if (doc.value && !selectedTypes.value.length) selectedTypes.value = [...(data[doc.value.type] || [])]
+})
+if (isMock) getSampleFiles().then(({ data }) => {
+  samples.value = data
+  if (!route.query.documentId && data.length) pickSample(data[0])
+})
+
+if (typeof route.query.documentId === "string") {
+  getDocument(route.query.documentId, role).then(({ data }) => {
+    doc.value = data
+    fileName.value = data.name
+    fileSize.value = data.size
+    type.value = data.type
+    scenes.value = [data.scene]
+    tags.value = data.tags.filter(tag => tag !== data.scene)
+    selectedTypes.value = [...(templates.value[data.type] || [])]
+    if (data.status === "待逐条校核") step.value = 2
+  }).catch(error => ElMessage.error((error as Error).message))
+}
+
+function pickSample(sample: SampleFile) {
+  selectedFile.value = undefined
+  fileName.value = sample.name
+  fileSize.value = "1.2 MB"
+  type.value = sample.type
+  scenes.value = [sample.scene]
+  tags.value = []
+}
+
+function pickFile(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  selectedFile.value = file
+  fileName.value = file.name
+  fileSize.value = `${(file.size / 1024 / 1024).toFixed(1)} MB`
+}
+
+function toggleTag(tag: string) {
+  tags.value = tags.value.includes(tag) ? tags.value.filter(item => item !== tag) : [...tags.value, tag]
+}
+
+function toggleScene(scene: string) {
+  scenes.value = scenes.value.includes(scene) ? scenes.value.filter(item => item !== scene) : [...scenes.value, scene]
+}
+
+function toggleType(value: KnowledgeType) {
+  selectedTypes.value = selectedTypes.value.includes(value) ? selectedTypes.value.filter(item => item !== value) : [...selectedTypes.value, value]
+}
+
+function addTag() {
+  const value = newTag.value.trim()
+  if (!value) return
+  if (role === "hq") { ElMessage.info("总部请在“分类与标签”中维护统一体系"); return }
+  if (!tags.value.includes(value)) tags.value.push(value)
+  newTag.value = ""
+}
+
+async function start() {
+  if (!fileName.value.trim()) { ElMessage.warning("请选择文件"); return }
+  if (!scenes.value.length) { ElMessage.warning("请至少选一个场景"); return }
+  if (!isMock && !doc.value && !selectedFile.value) { ElMessage.warning("请选择要上传的文件"); return }
+  busy.value = true
+  step.value = 1
+  progressIndex.value = 0
+  progressTimer = window.setInterval(() => {
+    progressIndex.value = Math.min(progressIndex.value + 1, extractionStages.length - 1)
+  }, 420)
+  const minimumDisplay = new Promise<void>(resolve => window.setTimeout(resolve, 2100))
+  try {
+    if (!doc.value) {
+      doc.value = (await uploadDocument({ role, name: fileName.value, size: fileSize.value, type: type.value, scene: scenes.value[0], tags: [...scenes.value, ...tags.value] }, selectedFile.value)).data
+    }
+    const extracted = await startExtraction(doc.value.id, role, selectedTypes.value.length ? selectedTypes.value : undefined)
+    await minimumDisplay
+    doc.value = extracted.data
+    step.value = 2
+  } catch (error) {
+    step.value = 0
+    ElMessage.error((error as Error).message)
+  } finally { stopProgress(); busy.value = false }
+}
+
+async function decide(candidate: Candidate, action: "confirm" | "discard" | "undo", content?: string) {
+  if (!doc.value) return
+  try {
+    doc.value = (await reviewCandidate({ documentId: doc.value.id, candidateId: candidate.id, role, action, content, reason: action === "discard" ? "人工丢弃" : undefined })).data
+    editingId.value = ""
+  } catch (error) { ElMessage.error((error as Error).message) }
+}
+
+async function confirmRemaining() {
+  for (const candidate of doc.value?.candidates.filter(item => item.status === "pending") || []) await decide(candidate, "confirm")
+}
+
+async function finish() {
+  if (!doc.value || !confirmedCount.value) { ElMessage.warning("请至少确认一条知识"); return }
+  try {
+    const count = (await completeExtraction(doc.value.id, role)).data
+    ElMessage.success(`已入库 ${count} 条知识单元`)
+    await router.push({ path: "/knowledge-base", query: { tab: fromDocument ? "documents" : "units" } })
+  } catch (error) { ElMessage.error((error as Error).message) }
+}
+</script>
+
+<template>
+  <div class="app-container knowledge-upload-page">
+    <div class="flow-topbar"><div class="flow-breadcrumb"><el-button link @click="goBack">{{ fromNew ? '新增知识' : '文档库' }}</el-button><span>/</span><span>上传文档</span></div><el-button class="flow-back" @click="goBack">← {{ backLabel }}</el-button></div>
+    <h2>上传文档 → 智能抽取 → 校核入库</h2>
+    <div class="step-list"><span v-for="(label, index) in [fromDocument ? '确认抽取模板' : '选择文件与标签', '智能抽取', role === 'qz' || role === 'cf' ? '地市逐条确认' : '逐条校核入库']" :key="label" :class="{ active: step === index, done: step > index }">{{ index + 1 }} {{ label }}</span></div>
+
+    <section v-if="step === 0" class="flow-card">
+      <template v-if="doc"><strong>{{ doc.name }}</strong><p class="flow-hint">{{ doc.source }} · {{ doc.lib }}库 · {{ doc.scene }}</p></template>
+      <div v-else class="file-picker">
+        <label class="file-plus" title="选择文件">＋<input type="file" accept=".pdf,.doc,.docx,.xls,.xlsx" @change="pickFile"></label>
+        <strong>选择文件（Word、PDF、Excel，或领导问答记录）</strong>
+        <label class="file-input">从本地选择文件<input type="file" accept=".pdf,.doc,.docx,.xls,.xlsx" @change="pickFile"></label>
+        <span v-if="selectedFile" class="selected-file">已选择：{{ fileName }}</span>
+        <p v-if="samples.length" class="flow-hint">原型示例文件</p>
+        <div class="choice-list"><el-button v-for="sample in samples" :key="sample.k" :type="fileName === sample.name ? 'primary' : 'default'" round @click="pickSample(sample)">{{ sample.name }}</el-button></div>
+      </div>
+      <div class="form-section"><strong>文档类型</strong><span class="flow-hint">总部统一，决定抽取模板</span><div class="choice-list"><el-button v-for="item in taxonomy['文档类型'] || []" :key="item" :type="type === item ? 'primary' : 'default'" :disabled="!!doc" round @click="type = item; selectedTypes = []">{{ item }}</el-button></div></div>
+      <div class="form-section"><strong>场景</strong><span class="flow-hint">总部统一；可多选</span><div class="choice-list"><el-button v-for="item in taxonomy['场景'] || []" :key="item" :type="scenes.includes(item) ? 'primary' : 'default'" round @click="toggleScene(item)">{{ item }}</el-button></div></div>
+      <div class="form-section"><strong>标签</strong><span class="flow-hint">本省扩展；可多选，也可在下方新建</span><div class="choice-list"><el-button v-for="item in [...new Set([...tags, '台风过境', '鞋服出口', '沙地井灌', '光伏治沙'])]" :key="item" :type="tags.includes(item) ? 'primary' : 'default'" round @click="toggleTag(item)">{{ item }}</el-button><el-input v-model="newTag" placeholder="＋ 创建自定义标签" style="width: 180px" @keyup.enter="addTag" /><el-button @click="addTag">添加</el-button></div></div>
+      <div v-if="doc" class="form-section"><strong>抽取模板（{{ type }}预设，可调）：抽成</strong><div class="choice-list"><el-button v-for="item in knowledgeTypes" :key="item" :type="selectedTypes.includes(item) ? 'primary' : 'default'" round @click="toggleType(item)">{{ item }}</el-button></div></div>
+      <div class="library-note">入库到：<strong>{{ currentRole }}</strong>　本单位确认后可继续流转</div>
+      <el-button type="primary" :loading="busy" @click="start">{{ doc ? '按所选模板抽取' : '上传并智能抽取' }}</el-button>
+    </section>
+
+    <section v-else-if="step === 1" class="flow-card extract-card">
+      <strong>{{ fileName }}</strong>
+      <p class="flow-hint">正在解析文档、按模板生成候选知识单元…</p>
+      <div v-for="(stage, index) in extractionStages" :key="stage" class="extract-progress">
+        <span class="extract-dot" :class="{ done: index < progressIndex, active: index === progressIndex }"></span>
+        <span>{{ stage }}{{ index < progressIndex ? ' ✓' : index === progressIndex ? ' …' : '' }}</span>
+      </div>
+    </section>
+
+    <section v-else-if="doc" class="flow-card review-card">
+      <strong>{{ doc.name }}</strong><p class="flow-hint">{{ doc.type }} · {{ doc.lib }}库 · {{ doc.scene }} · {{ doc.size }}</p>
+      <div class="choice-list"><span>抽取结果：已确认 {{ confirmedCount }} 条 · 待处理 {{ pendingCount }} 条</span></div>
+      <div class="candidate-list">
+        <article v-for="candidate in doc.candidates" :key="candidate.id" class="candidate-card">
+          <div class="candidate-head"><el-tag>{{ candidate.type }}</el-tag><strong>{{ candidate.title }}</strong><el-tag :type="candidate.status === 'confirmed' ? 'success' : candidate.status === 'discarded' ? 'info' : 'warning'">{{ candidate.status === 'pending' ? '待处理' : candidate.status === 'confirmed' ? '已确认' : '已丢弃' }}</el-tag></div>
+          <p class="flow-hint">{{ candidate.src }} · 抽取置信度 {{ candidate.conf }} {{ candidate.need }}</p>
+          <el-input v-if="editingId === candidate.id" v-model="editText" type="textarea" :rows="4" />
+          <p v-else class="candidate-content">{{ candidate.content }}</p>
+          <div v-if="candidate.status === 'pending'" class="choice-list">
+            <template v-if="editingId === candidate.id"><el-button type="primary" @click="decide(candidate, 'confirm', editText)">保存并确认</el-button><el-button @click="editingId = ''">取消</el-button></template>
+            <template v-else><el-button @click="decide(candidate, 'discard')">丢弃</el-button><el-button @click="editingId = candidate.id; editText = candidate.content">修改</el-button><el-button type="primary" @click="decide(candidate, 'confirm')">确认</el-button></template>
+          </div>
+          <div v-else class="choice-list"><el-button size="small" @click="decide(candidate, 'undo')">撤销</el-button></div>
+        </article>
+      </div>
+      <div class="choice-list review-actions"><el-button :disabled="!pendingCount" @click="confirmRemaining">其余全部确认</el-button><el-button type="primary" :disabled="!confirmedCount" @click="finish">完成入库</el-button><span class="flow-hint">已确认 {{ confirmedCount }} 条 · 待处理 {{ pendingCount }} 条</span></div>
+    </section>
+  </div>
+</template>
+
+<style lang="scss" scoped>
+.knowledge-upload-page {
+  --kb-ink: #172b4d;
+  --kb-muted: #5f718b;
+  --kb-line: #dce4ef;
+  --kb-color-primary: #2455c8;
+  --kb-color-primary-light-9: #eef3ff;
+  width: 100%;
+  color: var(--kb-ink);
+}
+
+.flow-topbar, .flow-breadcrumb, .choice-list, .candidate-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.flow-topbar { justify-content: space-between; min-height: 36px; }
+.flow-breadcrumb, .flow-hint { color: var(--kb-muted); font-size: 13px; line-height: 1.6; }
+.flow-breadcrumb :deep(.kb-button) { font-size: 13px; }
+.flow-back { border-color: #b8c9e9; color: #2455c8; background: #fff; font-weight: 600; }
+.flow-back:hover { background: #eef3ff; }
+h2 { margin: 18px 0 22px; font-size: 23px; line-height: 1.35; }
+
+.step-list { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 22px; }
+.step-list span { padding: 9px 16px; border: 1px solid var(--kb-line); border-radius: 22px; background: #fff; color: #425570; font-size: 13px; font-weight: 500; }
+.step-list .active { background: #2455c8; color: #fff; border-color: #2455c8; }
+.step-list .done { color: #227044; background: #ecf8f0; border-color: #cae8d4; }
+
+.flow-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 20px;
+  width: min(100%, 1280px);
+  padding: 26px 30px;
+  border: 1px solid var(--kb-line);
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 3px 14px rgb(23 43 77 / 4%);
+}
+
+.flow-card > strong { font-size: 16px; }
+.flow-card > .flow-hint { margin: -12px 0 0; }
+.extract-card { width: min(100%, 860px); gap: 10px; }
+.extract-card > .flow-hint { margin: 0 0 4px; }
+.extract-progress { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.extract-dot { flex: 0 0 10px; width: 10px; height: 10px; border-radius: 50%; background: #cbd2dc; }
+.extract-dot.done { background: #1b6b36; }
+.extract-dot.active { background: #1f4fc4; }
+.file-picker { width: 100%; padding: 30px 24px; border: 2px dashed #aac0ed; border-radius: 12px; background: #f8fbff; text-align: center; }
+.file-plus { position: relative; display: block; width: 44px; height: 44px; margin: 0 auto 10px; border: 1px solid #a9bce6; border-radius: 10px; background: #eef3ff; color: #1f4fc4; font-size: 30px; line-height: 42px; cursor: pointer; }
+.file-plus input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.file-picker > strong { display: block; font-size: 16px; }
+.file-picker .choice-list { justify-content: center; }
+.file-picker .flow-hint { margin: 16px 0 10px; }
+.file-input { position: relative; display: inline-flex; align-items: center; height: 38px; margin-top: 14px; padding: 0 16px; border: 1px solid #9db8eb; border-radius: 8px; background: #fff; color: #2455c8; font-size: 14px; font-weight: 600; cursor: pointer; }
+.file-input:hover { background: #eef3ff; }
+.file-input input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.selected-file { display: block; margin-top: 8px; color: #2455c8; font-size: 13px; }
+
+.form-section { display: flex; flex-direction: column; gap: 9px; width: 100%; }
+.form-section > strong { font-size: 15px; }
+.form-section > .flow-hint { margin-top: -5px; }
+.choice-list :deep(.kb-button) { margin: 0; }
+.form-section .choice-list :deep(.kb-button.is-round), .file-picker .choice-list :deep(.kb-button.is-round) { min-height: 36px; padding: 7px 15px; border-radius: 20px; }
+.library-note { width: 100%; padding: 13px 16px; border-radius: 8px; background: #f3f6fb; color: #425570; font-size: 14px; }
+.library-note strong { color: var(--kb-ink); }
+.flow-card > :deep(.kb-button--primary) { min-height: 40px; padding: 0 20px; }
+
+.candidate-list { display: grid; gap: 14px; width: 100%; }
+.candidate-card { padding: 18px 20px; border: 1px solid var(--kb-line); border-radius: 10px; background: #fff; }
+.candidate-card :deep(.kb-tag) { --kb-tag-bg-color: #eef3ff; --kb-tag-border-color: #d2dff8; --kb-tag-text-color: #2455c8; }
+.candidate-card :deep(.kb-tag--success) { --kb-tag-bg-color: #ecf8f0; --kb-tag-border-color: #c9e9d2; --kb-tag-text-color: #237044; }
+.candidate-card :deep(.kb-tag--warning) { --kb-tag-bg-color: #fff5e9; --kb-tag-border-color: #f3ddbb; --kb-tag-text-color: #a05a14; }
+.candidate-card :deep(.kb-tag--info) { --kb-tag-bg-color: #f1f4f8; --kb-tag-border-color: #dce3ec; --kb-tag-text-color: #53627a; }
+.candidate-head { align-items: flex-start; }
+.candidate-head strong { flex: 1; min-width: 220px; font-size: 15px; line-height: 1.5; }
+.candidate-card > .flow-hint { margin: 8px 0; }
+.candidate-content { margin: 10px 0 14px; white-space: pre-line; font-size: 14px; line-height: 1.75; }
+.candidate-card > .choice-list { justify-content: flex-end; padding-top: 12px; border-top: 1px solid #edf1f6; }
+.review-actions { justify-content: flex-end; width: 100%; padding-top: 16px; border-top: 1px solid #edf1f6; }
+
+@media (max-width: 900px) {
+  .flow-card { padding: 20px 18px; }
+  .file-picker { padding: 22px 16px; }
+}
+</style>

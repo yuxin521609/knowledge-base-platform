@@ -1,16 +1,41 @@
 import { flushPromises, mount } from "@vue/test-utils"
-import { beforeAll, expect, test } from "vitest"
+import { nextTick } from "vue"
+import { createMemoryHistory, createRouter } from "vue-router"
+import { beforeAll, expect, test, vi } from "vitest"
+
+function testRouter() {
+  return createRouter({ history: createMemoryHistory(), routes: [
+    { path: "/knowledge-base", component: { template: "<div />" } },
+    { path: "/knowledge-base/new", component: { template: "<div />" } },
+    { path: "/knowledge-base/upload", component: { template: "<div />" } }
+  ] })
+}
 
 beforeAll(() => {
   localStorage.removeItem("knowledge-base-mock-v1")
+  sessionStorage.removeItem("knowledge-base-mock-sync-result")
 })
 
 test("知识库页面显示五个业务 Tab 和原型示例问题", async () => {
   const { default: KnowledgeBase } = await import("../src/pages/knowledge-base/index.vue")
-  const wrapper = mount(KnowledgeBase)
+  const router = testRouter()
+  await router.push("/knowledge-base")
+  const wrapper = mount(KnowledgeBase, { global: { plugins: [router] } })
   await flushPromises()
   for (const label of ["智能问答", "知识", "文档库", "待办", "运营"]) expect(wrapper.text()).toContain(label)
   expect(wrapper.text()).toContain("福建10月用电增速为什么回落")
+  wrapper.unmount()
+}, 30000)
+
+test("从新增知识进入经验成果库时保留来源筛选", async () => {
+  const { default: KnowledgeBase } = await import("../src/pages/knowledge-base/index.vue")
+  const { default: DocumentsTab } = await import("../src/pages/knowledge-base/components/DocumentsTab.vue")
+  const router = testRouter()
+  await router.push("/knowledge-base?tab=documents&source=experience")
+  const wrapper = mount(KnowledgeBase, { global: { plugins: [router] } })
+  await flushPromises()
+  expect(router.currentRoute.value.query.source).toBe("experience")
+  expect(wrapper.findComponent(DocumentsTab).exists()).toBe(true)
   wrapper.unmount()
 }, 15000)
 
@@ -19,6 +44,7 @@ test("知识流转、跨省授权、文档抽取和问答引用共用同一份 M
 
   const cityUnit = (await mock.getKnowledgeUnitApi("Z2", "qz")).data
   expect(cityUnit.actions).toContain("confirm-city")
+  expect(cityUnit.actions).toContain("discard-city")
   await mock.runKnowledgeActionApi({ id: "Z2", role: "qz", action: "confirm-city" })
   await mock.runKnowledgeActionApi({ id: "Z2", role: "qz", action: "submit-province" })
   expect((await mock.getTodosApi("fj")).data.some(task => task.sourceId === "Z2")).toBe(true)
@@ -67,8 +93,421 @@ test("知识流转、跨省授权、文档抽取和问答引用共用同一份 M
   expect(supplement).toBeDefined()
   await mock.completeSupplementApi({ id: supplement!.id, role: "ex", content: "依据专家复核，建议补充月度数据。" })
   expect((await mock.getTodosApi("ex")).data.some(task => task.id === supplement!.id)).toBe(false)
+  expect((await mock.getTodosApi("fj")).data.find(task => task.id === supplement!.id)?.status).toBe("待提问人确认")
+  await mock.confirmSupplementApi({ id: supplement!.id, role: "fj", content: "依据专家复核，建议补充月度数据。" })
   expect((await mock.getKnowledgeUnitsApi({ role: "ex", keyword: "新增问题" })).data[0].type).toBe("问答对")
   expect(() => mock.runKnowledgeActionApi({ id: "Q4", role: "ex", action: "certify" })).toThrow("请填写处理意见")
   await mock.runKnowledgeActionApi({ id: "Q4", role: "ex", action: "certify", reason: "建议补充行业对照区间" })
   expect((await mock.getKnowledgeUnitApi("Q4", "ex")).data.lv).toBe(2)
+})
+
+test("待办按钮按原型完成省级加急认证、专家反馈和总部试用", async () => {
+  const mock = await import("../src/pages/knowledge-base/mock")
+  const { default: TodosTab } = await import("../src/pages/knowledge-base/components/TodosTab.vue")
+  const province = mount(TodosTab, { props: { role: "fj" }, attachTo: document.body })
+  await flushPromises()
+  const cityTask = province.findAll(".kb-card").find(card => card.text().includes("晋江鞋服企业春节后复工偏慢"))!
+  expect(cityTask.text()).toContain("通过，入省级库")
+  await cityTask.findAll("button").find(button => button.text() === "通过并提请专家认证")!.trigger("click")
+  await flushPromises()
+  ;(document.querySelector(".expert-choices button") as HTMLButtonElement).click()
+  await nextTick()
+  ;(document.querySelector(".expert-choices")?.closest(".el-dialog")?.querySelector(".el-dialog__footer .el-button--primary") as HTMLButtonElement).click()
+  await flushPromises()
+  expect((await mock.getKnowledgeUnitApi("Z1", "fj")).data.stage).toBe("p")
+  province.unmount()
+
+  const expert = mount(TodosTab, { props: { role: "ex" } })
+  await flushPromises()
+  const expertTask = expert.findAll(".kb-card").find(card => card.text().includes("晋江鞋服企业春节后复工偏慢"))!
+  expect(expertTask.text()).toContain("认证通过")
+  await expertTask.findAll("button").find(button => button.text() === "提修改意见")!.trigger("click")
+  await flushPromises()
+  const prompt = document.querySelector(".el-message-box__input input") as HTMLInputElement
+  prompt.value = "请补充证据或修正参数区间"
+  prompt.dispatchEvent(new Event("input", { bubbles: true }))
+  ;(document.querySelector(".el-message-box__btns .el-button--primary") as HTMLButtonElement).click()
+  await flushPromises()
+  expect((await mock.getKnowledgeUnitApi("Z1", "ex")).data.actions).not.toContain("certify")
+  expert.unmount()
+
+  await mock.runKnowledgeActionApi({ id: "Z3", role: "md", action: "reject-city", reason: "请补充样本期和适用旗县" })
+  const returned = (await mock.getKnowledgeUnitApi("Z3", "cf")).data
+  expect(returned.stage).toBe("c0")
+  expect(returned.lv).toBe(1)
+  expect(returned.returnReason).toBe("请补充样本期和适用旗县")
+  expect(returned.actions).toContain("revise-return")
+  await mock.runKnowledgeActionApi({ id: "Z3", role: "cf", action: "revise-return", reason: `${returned.content}\n已补充样本期和适用旗县` })
+  expect((await mock.getKnowledgeUnitApi("Z3", "cf")).data.actions).toContain("submit-province")
+
+  const headquarters = mount(TodosTab, { props: { role: "hq" } })
+  await flushPromises()
+  const shareTask = headquarters.findAll(".kb-card").find(card => card.text().includes("赤峰农排 2026-05 预测偏低复盘"))!
+  await shareTask.findAll("button").find(button => button.text() === "先在 2 个同类省试用")!.trigger("click")
+  await flushPromises()
+  const trial = (await mock.getKnowledgeUnitApi("C2", "hq")).data
+  expect(trial.trial).toBe(true)
+  expect(trial.scope).toContain("试用：吉林、黑龙江")
+  headquarters.unmount()
+}, 15000)
+
+test("知识卡片内展开流转记录，新增知识进入独立页面", async () => {
+  const { default: UnitsTab } = await import("../src/pages/knowledge-base/components/UnitsTab.vue")
+  const router = testRouter()
+  await router.push("/knowledge-base")
+  const wrapper = mount(UnitsTab, { props: { role: "fj" }, global: { plugins: [router] } })
+  await flushPromises()
+
+  const card = wrapper.findAll("article").find(item => item.text().includes("2026 年 10 月福建全社会用电同比"))!
+  expect(card.find(".unit-main .unit-heading").text()).toContain("福建库（本省）")
+  expect(card.find(".unit-main .unit-meta").text()).toContain("有效期至")
+  expect(card.find(".unit-side .unit-quality").attributes("data-level")).toBe("3")
+  expect(card.findAll(".unit-side .unit-quality .complete")).toHaveLength(4)
+  expect(card.find(".unit-side .unit-metrics").text()).toContain("被引用")
+  expect(card.find(".unit-flow").text()).toContain("后验验证")
+  expect(card.find(".unit-log").exists()).toBe(false)
+  await card.findAll("button").find(button => button.text().includes("流转记录"))!.trigger("click")
+  expect(card.find(".unit-log").text()).toContain("2026-02")
+
+  await wrapper.findAll("button").find(button => button.text().includes("新增知识"))!.trigger("click")
+  await flushPromises()
+  expect(router.currentRoute.value.path).toBe("/knowledge-base/new")
+  wrapper.unmount()
+}, 15000)
+
+test("知识筛选按钮按来源和质量缩小列表", async () => {
+  const { default: UnitsTab } = await import("../src/pages/knowledge-base/components/UnitsTab.vue")
+  const router = testRouter()
+  await router.push("/knowledge-base")
+  const wrapper = mount(UnitsTab, { props: { role: "fj" }, global: { plugins: [router] } })
+  await flushPromises()
+
+  const buttons = wrapper.findAll(".unit-filter button")
+  await buttons.find(button => button.text() === "人工录入")!.trigger("click")
+  await flushPromises()
+  expect(wrapper.findAll(".unit-list .unit-source").length).toBeGreaterThan(0)
+  expect(wrapper.findAll(".unit-list .unit-source").every(item => item.text() === "人工录入")).toBe(true)
+
+  await buttons.find(button => button.text() === "本单位认可")!.trigger("click")
+  await flushPromises()
+  expect(wrapper.findAll(".unit-list .unit-quality").length).toBeGreaterThan(0)
+  expect(wrapper.findAll(".unit-list .unit-quality").every(item => item.attributes("data-level") === "1")).toBe(true)
+  wrapper.unmount()
+}, 15000)
+
+test("独立新增知识页面按类型录入并保存", async () => {
+  const { default: NewKnowledge } = await import("../src/pages/knowledge-base/new.vue")
+  const mock = await import("../src/pages/knowledge-base/mock")
+  const router = testRouter()
+  await router.push("/knowledge-base/new")
+  const wrapper = mount(NewKnowledge, { global: { plugins: [router] } })
+  await flushPromises()
+  expect(wrapper.findAll(".entry-card")).toHaveLength(3)
+  await wrapper.findAll(".entry-card")[1].trigger("click")
+  await wrapper.findAll("button").find(button => button.text() === "事实结论")!.trigger("click")
+  const inputs = wrapper.findAll(".manual-card input")
+  await inputs[2].setValue("工业用电同比 −2.5%")
+  await inputs[3].setValue("泉州工业用电回落")
+  await wrapper.findAll("button").find(button => button.text() === "保存")!.trigger("click")
+  await flushPromises()
+
+  expect(router.currentRoute.value.query.tab).toBe("units")
+  const created = (await mock.getKnowledgeUnitsApi({ role: "fj", keyword: "泉州工业用电回落" })).data[0]
+  expect(created.lv).toBe(1)
+  expect(created.log.map(entry => entry[2])).toContain("本单位认可")
+  wrapper.unmount()
+}, 15000)
+
+test("其他模块可直接跳转到指定知识类型的录入表单", async () => {
+  const { default: NewKnowledge } = await import("../src/pages/knowledge-base/new.vue")
+  const router = testRouter()
+  await router.push("/knowledge-base/new?mode=manual&type=研判案例")
+  const wrapper = mount(NewKnowledge, { global: { plugins: [router] } })
+  await flushPromises()
+  expect(wrapper.find(".manual-card").text()).toContain("现象")
+  expect(wrapper.find(".manual-card").text()).toContain("证据")
+  wrapper.unmount()
+})
+
+test("新增与上传页面的返回按钮回到对应入口", async () => {
+  const { default: NewKnowledge } = await import("../src/pages/knowledge-base/new.vue")
+  const { default: UploadDocument } = await import("../src/pages/knowledge-base/upload.vue")
+  const router = testRouter()
+  await router.push("/knowledge-base/new")
+  const newPage = mount(NewKnowledge, { global: { plugins: [router] } })
+  await newPage.find(".flow-back").trigger("click")
+  await flushPromises()
+  expect(router.currentRoute.value.query.tab).toBe("units")
+  newPage.unmount()
+
+  await router.push("/knowledge-base/upload?from=new")
+  const uploadPage = mount(UploadDocument, { global: { plugins: [router] } })
+  await uploadPage.find(".flow-back").trigger("click")
+  await flushPromises()
+  expect(router.currentRoute.value.path).toBe("/knowledge-base/new")
+  uploadPage.unmount()
+}, 15000)
+
+test("文档库入口跳转到同一上传页面", async () => {
+  const { default: DocumentsTab } = await import("../src/pages/knowledge-base/components/DocumentsTab.vue")
+  const router = testRouter()
+  await router.push("/knowledge-base")
+  const wrapper = mount(DocumentsTab, { props: { role: "fj" }, global: { plugins: [router] } })
+  await flushPromises()
+  await wrapper.findAll("button").find(button => button.text().includes("上传文档"))!.trigger("click")
+  await flushPromises()
+  expect(router.currentRoute.value.path).toBe("/knowledge-base/upload")
+  expect(wrapper.find(".el-dialog").exists()).toBe(false)
+  wrapper.unmount()
+}, 15000)
+
+test("文档库展示成果库说明和文档详情，并可同步新发布成果", async () => {
+  const { default: DocumentsTab } = await import("../src/pages/knowledge-base/components/DocumentsTab.vue")
+  const router = testRouter()
+  await router.push("/knowledge-base")
+  const wrapper = mount(DocumentsTab, { props: { role: "fj" }, global: { plugins: [router] } })
+  await flushPromises()
+
+  expect(wrapper.find(".outcome-banner").text()).toContain("知识库不重复存文件")
+  expect(wrapper.find(".document-size").exists()).toBe(true)
+  await wrapper.findAll(".outcome-banner button").find(button => button.text() === "同步成果")!.trigger("click")
+  await flushPromises()
+  expect(wrapper.find(".sync-result").text()).toContain("已同步 3 份新发布成果")
+  expect(wrapper.text()).toContain("待抽取")
+
+  const restored = mount(DocumentsTab, { props: { role: "fj" }, global: { plugins: [router] } })
+  await flushPromises()
+  expect(restored.find(".sync-result").text()).toContain("已同步 3 份新发布成果")
+  restored.unmount()
+
+  await wrapper.findAll(".documents-filter button").find(button => button.text() === "经验成果库同步")!.trigger("click")
+  await flushPromises()
+  const sources = wrapper.findAll(".source-tag")
+  expect(sources.length).toBeGreaterThan(0)
+  expect(sources.every(source => source.text() === "成果库")).toBe(true)
+  wrapper.unmount()
+}, 30000)
+
+test("独立上传页面完成抽取、逐条校核和入库", async () => {
+  const { default: UploadDocument } = await import("../src/pages/knowledge-base/upload.vue")
+  const router = testRouter()
+  await router.push("/knowledge-base/upload")
+  const wrapper = mount(UploadDocument, { global: { plugins: [router] } })
+  await flushPromises()
+  expect(wrapper.find(".el-dialog").exists()).toBe(false)
+
+  await wrapper.findAll("button").find(button => button.text() === "上传并智能抽取")!.trigger("click")
+  await flushPromises()
+  expect(wrapper.find(".extract-card").exists()).toBe(true)
+  expect(wrapper.findAll(".extract-progress")).toHaveLength(5)
+  await vi.waitFor(() => expect(wrapper.findAll(".candidate-card").length).toBeGreaterThan(0), { timeout: 4000 })
+  await wrapper.findAll(".candidate-card button").find(button => button.text() === "确认")!.trigger("click")
+  await flushPromises()
+  await wrapper.findAll("button").find(button => button.text() === "完成入库")!.trigger("click")
+  await flushPromises()
+  expect(router.currentRoute.value.query.tab).toBe("units")
+  wrapper.unmount()
+}, 30000)
+
+test("已有文档可直达逐条校核页面", async () => {
+  const { default: UploadDocument } = await import("../src/pages/knowledge-base/upload.vue")
+  const mock = await import("../src/pages/knowledge-base/mock")
+  const doc = (await mock.uploadDocumentApi({ role: "fj", name: "待校核月报.docx", size: "1 MB", type: "常规报告", scene: "月度运行分析", tags: ["月度运行分析"] })).data
+  await mock.startExtractionApi(doc.id, "fj")
+  const router = testRouter()
+  await router.push(`/knowledge-base/upload?documentId=${doc.id}`)
+  const wrapper = mount(UploadDocument, { global: { plugins: [router] } })
+  await flushPromises()
+
+  expect(wrapper.text()).toContain("待校核月报.docx")
+  expect(wrapper.findAll(".candidate-card").length).toBeGreaterThan(0)
+  expect(wrapper.find(".el-dialog").exists()).toBe(false)
+  wrapper.unmount()
+}, 15000)
+
+test("申请全网共享在知识卡片内确认范围后提交", async () => {
+  const { default: UnitsTab } = await import("../src/pages/knowledge-base/components/UnitsTab.vue")
+  const mock = await import("../src/pages/knowledge-base/mock")
+  const router = testRouter()
+  await router.push("/knowledge-base")
+  const wrapper = mount(UnitsTab, { props: { role: "fj" }, global: { plugins: [router] } })
+  await flushPromises()
+
+  const card = wrapper.findAll("article").find(item => item.text().includes("台风过境用电"))!
+  await card.findAll("button").find(button => button.text() === "申请全网共享")!.trigger("click")
+  expect(card.find(".share-panel").exists()).toBe(true)
+  await card.findAll(".share-panel button").find(button => button.text() === "全网")!.trigger("click")
+  await card.findAll(".share-panel button").find(button => button.text() === "提交总部审核")!.trigger("click")
+  await flushPromises()
+
+  const unit = (await mock.getKnowledgeUnitApi("A2", "fj")).data
+  expect(unit.stage).toBe("s")
+  expect(unit.shareScope).toBe("全网")
+  wrapper.unmount()
+}, 15000)
+
+test("知识列表先显示 10 条，滚动到底部追加并在切换分类时重置", async () => {
+  const { default: UnitsTab } = await import("../src/pages/knowledge-base/components/UnitsTab.vue")
+  const router = testRouter()
+  await router.push("/knowledge-base")
+  const scrollHost = document.createElement("div")
+  scrollHost.className = "kb-tabs__content"
+  Object.defineProperties(scrollHost, {
+    clientHeight: { value: 500 },
+    scrollHeight: { value: 2000 }
+  })
+  document.body.append(scrollHost)
+  const wrapper = mount(UnitsTab, { props: { role: "fj" }, global: { plugins: [router] }, attachTo: scrollHost })
+  await flushPromises()
+  expect(wrapper.findAll(".unit-list article")).toHaveLength(10)
+
+  scrollHost.scrollTop = 1500
+  scrollHost.dispatchEvent(new Event("scroll"))
+  await nextTick()
+  expect(wrapper.findAll(".unit-list article").length).toBeGreaterThan(10)
+
+  await wrapper.findAll(".type-card").find(button => button.text().includes("事实结论"))!.trigger("click")
+  await wrapper.findAll(".type-card").find(button => button.text().includes("全部"))!.trigger("click")
+  expect(wrapper.findAll(".unit-list article")).toHaveLength(10)
+  wrapper.unmount()
+  scrollHost.remove()
+}, 15000)
+
+test("生成回答的参考条目可选择，业务补充独立填写并转给他人", async () => {
+  const { default: QaTab } = await import("../src/pages/knowledge-base/components/QaTab.vue")
+  const mock = await import("../src/pages/knowledge-base/mock")
+  const question = "美国加征关税对福建用电影响多大？"
+  const points = (await mock.askQuestionApi(question, "fj")).data.answer!.points
+  const wrapper = mount(QaTab, { props: { role: "fj" } })
+  await flushPromises()
+
+  await wrapper.findAll("button").find(button => button.text() === question)!.trigger("click")
+  await flushPromises()
+  await wrapper.findAll("button").find(button => button.text() === "不适用")!.trigger("click")
+  const input = wrapper.find(".answer-edit textarea")
+  const checks = wrapper.findAll(".answer-point input[type='checkbox']")
+  expect(checks.every(check => (check.element as HTMLInputElement).checked)).toBe(true)
+  expect((input.element as HTMLTextAreaElement).value).toBe("")
+  await input.setValue("请核实最新业务口径")
+  await checks[1].setValue(false)
+  expect((input.element as HTMLTextAreaElement).value).toBe("请核实最新业务口径")
+  expect(wrapper.find(".answer-edit").text()).not.toContain("确认，入库为问答对")
+  await wrapper.findAll(".answer-edit button").find(button => button.text() === "转给他人补充")!.trigger("click")
+  expect(wrapper.find(".supplement-panel").text()).toContain(points[0][0])
+  expect(wrapper.findAll(".supplement-point")[1].find("span").text()).toBe("")
+  expect(wrapper.findAll(".supplement-panel button").some(button => button.text() === "发给所选人员补充")).toBe(true)
+  wrapper.unmount()
+}, 15000)
+
+test("依据不足时按新版原型转给补充人，补充后由提问人确认入库", async () => {
+  const { default: QaTab } = await import("../src/pages/knowledge-base/components/QaTab.vue")
+  const mock = await import("../src/pages/knowledge-base/mock")
+  const question = "未收录的专项问题 12345"
+  const wrapper = mount(QaTab, { props: { role: "fj" }, attachTo: document.body })
+  await flushPromises()
+  await wrapper.find(".qa-query input").setValue(question)
+  await wrapper.findAll("button").find(button => button.text() === "提问")!.trigger("click")
+  await flushPromises()
+  expect(wrapper.find(".supplement-panel").exists()).toBe(true)
+  await wrapper.find(".supplement-panel textarea").setValue("请核实新增影响及数据口径")
+  await wrapper.findAll(".supplement-panel button").find(button => button.text() === "发给所选人员补充")!.trigger("click")
+  await flushPromises()
+
+  const task = (await mock.getTodosApi("fj")).data.find(item => item.title.includes(question))!
+  expect(task.note).toContain("数据口径")
+  await mock.completeSupplementApi({ id: task.id, role: "fj", content: "经业务人员核实，暂无新增影响。" })
+  await mock.confirmSupplementApi({ id: task.id, role: "fj", content: "经业务人员核实，暂无新增影响。" })
+  const created = (await mock.getKnowledgeUnitsApi({ role: "fj", keyword: question })).data[0]
+  expect(created.type).toBe("问答对")
+  expect(created.content).toContain("经业务人员核实")
+  wrapper.unmount()
+}, 15000)
+
+test("选择补充专家支持按组选择、搜索，确认后保留已选人员", async () => {
+  const { default: QaTab } = await import("../src/pages/knowledge-base/components/QaTab.vue")
+  const wrapper = mount(QaTab, { props: { role: "fj" }, attachTo: document.body })
+  await flushPromises()
+  await wrapper.find(".qa-query input").setValue("需要专家补充的专项问题")
+  await wrapper.findAll("button").find(button => button.text() === "提问")!.trigger("click")
+  await flushPromises()
+  await wrapper.findAll(".recipient-row button").find(button => button.text() === "选择+")!.trigger("click")
+  await flushPromises()
+  expect(document.querySelectorAll(".qa-expert-dialog .expert-group")).toHaveLength(4)
+  const groups = Array.from(document.querySelectorAll<HTMLButtonElement>(".qa-expert-dialog .expert-group"))
+  groups.find(button => button.textContent?.includes("蒙东"))!.click()
+  await nextTick()
+  expect(document.querySelector(".qa-expert-dialog .expert-selected")?.textContent).toContain("赵高工")
+  ;(document.querySelector(".qa-expert-dialog .el-dialog__footer .el-button--primary") as HTMLButtonElement).click()
+  await flushPromises()
+  expect(wrapper.find(".recipient-row").text()).toContain("蒙东 赵高工")
+  await wrapper.findAll(".recipient-row button").find(button => button.text() === "选择+")!.trigger("click")
+  await flushPromises()
+  expect(document.querySelector(".qa-expert-dialog .expert-selected")?.textContent).toContain("尚未选择专家")
+  expect(wrapper.find(".recipient-row").text()).toContain("蒙东 赵高工")
+  wrapper.unmount()
+}, 15000)
+
+test("新版抽取结果可撤销，农排问题返回多条可分别采用的答案", async () => {
+  const mock = await import("../src/pages/knowledge-base/mock")
+  const doc = (await mock.uploadDocumentApi({ role: "md", name: "撤销校核示例.pdf", size: "1 MB", type: "常规报告", scene: "农业排灌", tags: ["农业排灌", "沙地井灌"] })).data
+  const extracted = (await mock.startExtractionApi(doc.id, "md")).data
+  const id = extracted.candidates[0].id
+  await mock.reviewCandidateApi({ documentId: doc.id, candidateId: id, role: "md", action: "discard", reason: "需要修改" })
+  expect((await mock.reviewCandidateApi({ documentId: doc.id, candidateId: id, role: "md", action: "undo" })).data.candidates[0].status).toBe("pending")
+  await mock.reviewCandidateApi({ documentId: doc.id, candidateId: id, role: "md", action: "confirm" })
+
+  const result = (await mock.askQuestionApi("蒙东农排用电为什么比去年早启动？", "md")).data
+  expect(result.matchedUnits).toHaveLength(2)
+  const second = result.matchedUnits![1]
+  const before = second.cites
+  await mock.runQaActionApi({ role: "md", question: result.question, action: "adopt", unitId: second.id })
+  expect((await mock.getKnowledgeUnitApi(second.id, "md")).data.cites).toBe(before + 1)
+})
+
+test("多位补充人各有待办，补充结果由提问人确认后入库", async () => {
+  const mock = await import("../src/pages/knowledge-base/mock")
+  const question = `多方补充问题 ${Date.now()}`
+  await mock.runQaActionApi({ role: "fj", question, action: "delegate", assignees: ["ex", "md"] })
+  const expertTask = (await mock.getTodosApi("ex")).data.find(item => item.title.includes(question))!
+  const provinceTask = (await mock.getTodosApi("md")).data.find(item => item.title.includes(question))!
+  expect(expertTask).toBeDefined()
+  expect(provinceTask).toBeDefined()
+  await mock.completeSupplementApi({ id: expertTask.id, role: "ex", content: "专家补充的依据与结论" })
+  const confirmTask = (await mock.getTodosApi("fj")).data.find(item => item.id === expertTask.id)!
+  expect(confirmTask.status).toBe("待提问人确认")
+  expect((await mock.getKnowledgeUnitsApi({ role: "fj", keyword: question })).data).toHaveLength(0)
+  await mock.confirmSupplementApi({ id: expertTask.id, role: "fj", content: confirmTask.content! })
+  expect((await mock.getKnowledgeUnitsApi({ role: "fj", keyword: question })).data[0].type).toBe("问答对")
+})
+
+test("分类与标签操作同步到待办、统一分类和上传可选项", async () => {
+  const mock = await import("../src/pages/knowledge-base/mock")
+  const suffix = Date.now()
+  const localTag = `测试场景${suffix}`
+  const documentType = `测试报告${suffix}`
+  await mock.manageTaxonomyApi({ role: "qz", action: "add-extension", group: "外贸关税", name: localTag })
+  expect((await mock.getTodosApi("fj")).data.some(item => item.sourceId === localTag)).toBe(true)
+  await mock.manageTaxonomyApi({ role: "fj", action: "confirm-extension", name: localTag })
+  await mock.manageTaxonomyApi({ role: "fj", action: "request-unified", name: localTag })
+  expect((await mock.getTodosApi("hq")).data.some(item => item.sourceId === localTag)).toBe(true)
+  await mock.manageTaxonomyApi({ role: "hq", action: "include-unified", name: localTag })
+  expect((await mock.getTaxonomyApi()).data["场景"]).toContain(localTag)
+  await mock.manageTaxonomyApi({ role: "fj", action: "request-type", name: documentType })
+  expect((await mock.getTodosApi("hq")).data.some(item => item.sourceId === documentType)).toBe(true)
+  await mock.manageTaxonomyApi({ role: "hq", action: "approve-type", name: documentType })
+  expect((await mock.getTaxonomyApi()).data["文档类型"]).toContain(documentType)
+  expect((await mock.getDocumentTypeTemplatesApi()).data[documentType]).toEqual(["研判案例", "事实结论"])
+  const doc = (await mock.uploadDocumentApi({ role: "fj", name: `${documentType}.pdf`, size: "1 MB", type: documentType, scene: "外贸关税", tags: [localTag] })).data
+  const extracted = (await mock.startExtractionApi(doc.id, "fj")).data
+  expect(extracted.candidates.every(item => ["研判案例", "事实结论"].includes(item.type))).toBe(true)
+})
+
+test("专家被邀请回复可提交并留存处理状态", async () => {
+  const mock = await import("../src/pages/knowledge-base/mock")
+  const before = (await mock.getTodosApi("ex")).data.find(item => item.id === "expert-mention")!
+  expect(before.actions).toContain("submit-reply")
+  await mock.handleExpertMentionApi({ role: "ex", reply: "建议弹性区间为 −0.9 ~ −0.5，并继续跟踪出口订单。" })
+  const after = (await mock.getTodosApi("ex")).data.find(item => item.id === "expert-mention")!
+  expect(after.status).toContain("−0.9 ~ −0.5")
+  expect(after.actions).toHaveLength(0)
 })

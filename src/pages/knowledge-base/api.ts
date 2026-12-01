@@ -1,5 +1,5 @@
 import type { AxiosRequestConfig } from "axios"
-import type { CreateUnitInput, DocumentFilters, DocumentView, Factor, KnowledgeDocument, KnowledgeType, LibrarySummary, OperationsData, QaActionInput, QaResult, RoleCode, SampleFile, TodoItem, UnitActionInput, UnitFilters, UnitView, UploadDocumentInput } from "./types"
+import type { CreateUnitInput, DocumentFilters, DocumentView, Factor, KnowledgeDocument, KnowledgeType, LibrarySummary, OperationsData, QaActionInput, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitActionInput, UnitFilters, UnitView, UploadDocumentInput } from "./types"
 import { request } from "@/http/axios"
 import * as mock from "./mock"
 
@@ -24,6 +24,14 @@ export const getSampleFiles = () => call<SampleFile[]>(
 
 export const getTaxonomy = () => call<Record<string, string[]>>(
   { url: "knowledge/taxonomy", method: "get" }, mock.getTaxonomyApi
+)
+
+export const getDocumentTypeTemplates = () => call<Record<string, KnowledgeType[]>>(
+  { url: "knowledge/taxonomy/document-templates", method: "get" }, mock.getDocumentTypeTemplatesApi
+)
+
+export const manageTaxonomy = (input: TaxonomyActionInput) => call<Record<string, string[]>>(
+  { url: "knowledge/taxonomy/actions", method: "post", data: input }, () => mock.manageTaxonomyApi(input)
 )
 
 export const getKnowledgeUnits = (filters: UnitFilters) => {
@@ -54,6 +62,10 @@ export const getDocument = (id: string, role: RoleCode) => call<KnowledgeDocumen
   { url: `knowledge/documents/${encodeURIComponent(id)}`, method: "get" }, () => mock.getDocumentApi(id, role)
 )
 
+export const requestDocumentAccess = (id: string, role: RoleCode) => call<string>(
+  { url: `knowledge/documents/${encodeURIComponent(id)}/access-requests`, method: "post" }, () => mock.requestDocumentAccessApi(id, role)
+)
+
 export function uploadDocument(input: UploadDocumentInput, file?: File) {
   if (useMock) return mock.uploadDocumentApi(input)
   const form = new FormData()
@@ -74,7 +86,7 @@ export const startExtraction = (id: string, role: RoleCode, selectedTypes?: Know
   () => mock.startExtractionApi(id, role, selectedTypes)
 )
 
-export const reviewCandidate = (input: { documentId: string, candidateId: string, role: RoleCode, action: "confirm" | "discard", content?: string, reason?: string }) => {
+export const reviewCandidate = (input: { documentId: string, candidateId: string, role: RoleCode, action: "confirm" | "discard" | "undo", content?: string, reason?: string }) => {
   const { role, documentId, candidateId, ...data } = input
   return call<KnowledgeDocument>({ url: `knowledge/documents/${encodeURIComponent(documentId)}/candidates/${encodeURIComponent(candidateId)}`, method: "patch", data }, () => mock.reviewCandidateApi(input))
 }
@@ -96,9 +108,23 @@ export const getTodos = (role: RoleCode) => call<TodoItem[]>(
   { url: "knowledge/todos", method: "get" }, () => mock.getTodosApi(role)
 )
 
+export const handleExpertMention = (input: { role: RoleCode, reply?: string, transfer?: string[] }) => call<{ reply?: string, transfer?: string[] }>(
+  { url: "knowledge/todos/expert-mention", method: "post", data: input }, () => mock.handleExpertMentionApi(input)
+)
+
+export const resolveTag = (input: { role: RoleCode, name: string, action: "confirm" | "merge", target?: string }) => call<string>(
+  { url: `knowledge/taxonomy/tags/${encodeURIComponent(input.name)}/decision`, method: "post", data: input },
+  () => mock.resolveTagApi(input)
+)
+
 export const completeSupplement = (input: { id: string, role: RoleCode, content: string }) => call<string>(
   { url: `knowledge/qa/supplements/${encodeURIComponent(input.id)}/complete`, method: "post", data: { content: input.content } },
   () => mock.completeSupplementApi(input)
+)
+
+export const confirmSupplement = (input: { id: string, role: RoleCode, content: string }) => call<string>(
+  { url: `knowledge/qa/supplements/${encodeURIComponent(input.id)}/confirm`, method: "post", data: { content: input.content } },
+  () => mock.confirmSupplementApi(input)
 )
 
 export const handleAccess = (input: { role: RoleCode, key: string, granted: boolean, reason?: string }) => {

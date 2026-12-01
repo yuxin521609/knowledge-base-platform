@@ -1,0 +1,33 @@
+import { beforeEach, expect, it } from "vitest"
+import { createMemoryHistory } from "vue-router"
+import { getHostSession, mockLogin, mockLogout } from "@/auth/session"
+import { createKnowledgeRouter } from "@/router"
+
+beforeEach(() => {
+  sessionStorage.clear()
+  localStorage.clear()
+})
+
+it("主应用会话优先读取 user_info，无效时回退 USERMODEL", () => {
+  sessionStorage.setItem("user_info", "invalid JSON")
+  sessionStorage.setItem("USERMODEL", JSON.stringify({ userId: "u1", userName: "演示用户", token: "host-token" }))
+  expect(getHostSession()).toMatchObject({ userId: "u1", token: "host-token" })
+  sessionStorage.setItem("user_info", JSON.stringify({ userId: "u2" }))
+  expect(getHostSession()?.userId).toBe("u2")
+})
+
+it("独立运行时只开放登录与知识库路由", async () => {
+  const router = createKnowledgeRouter(createMemoryHistory())
+  await router.push("/knowledge-base/new")
+  expect(router.currentRoute.value.path).toBe("/login")
+  expect(router.currentRoute.value.query.redirect).toBe("/knowledge-base/new")
+
+  mockLogin("admin", "12345678")
+  await router.push("/knowledge-base/new")
+  expect(router.currentRoute.value.path).toBe("/knowledge-base/new")
+  expect(router.getRoutes().map(route => route.path)).not.toContain("/demo")
+
+  mockLogout()
+  await router.push("/knowledge-base")
+  expect(router.currentRoute.value.path).toBe("/login")
+}, 60000)

@@ -1,193 +1,242 @@
 <script lang="ts" setup>
-import type { Candidate, DocumentView, KnowledgeDocument, KnowledgeType, RoleCode, SampleFile } from "../types"
-import { completeExtraction, getDocument, getDocuments, getSampleFiles, getTaxonomy, reviewCandidate, startExtraction, syncPublishedDocuments, uploadDocument } from "../api"
-import { knowledgeTypes } from "../constants"
+import type { DocumentView, RoleCode, UnitView } from "../types"
+import { useRouter } from "vue-router"
+import { getDocuments, getKnowledgeUnits, getTaxonomy, requestDocumentAccess, syncPublishedDocuments } from "../api"
 
-const props = defineProps<{ role: RoleCode }>()
+const props = defineProps<{ role: RoleCode, initialSource?: string }>()
 const emit = defineEmits<{ changed: [] }>()
-const isMock = import.meta.env.VITE_KB_MOCK !== "false"
-
+const router = useRouter()
 const loading = ref(false)
+const syncing = ref(false)
+const syncStorageKey = "knowledge-base-mock-sync-result"
+const syncResult = ref(import.meta.env.VITE_KB_MOCK !== "false" ? sessionStorage.getItem(syncStorageKey) || "" : "")
 const docs = ref<DocumentView[]>([])
+const detail = ref<DocumentView>()
+const detailUnits = ref<UnitView[]>([])
+const detailMeta = computed(() => detail.value ? [
+  ["来源", detail.value.source], ["类型", detail.value.status === "待抽取" ? "—" : detail.value.type],
+  ["库房", detail.value.status === "待抽取" ? "—" : libraryLabel(detail.value.lib)],
+  ["场景", detail.value.status === "待抽取" ? "—" : detail.value.scene],
+  ["上传人", uploader(detail.value)], ["上传时间", uploadedAt(detail.value)]
+] : [])
+const detailTag = computed(() => detail.value?.tags.find(tag => tag !== detail.value?.scene) || ({ "外贸关税": "鞋服出口", "农业排灌": "沙地井灌", "高载能": "光伏治沙" } as Record<string, string>)[detail.value?.scene || ""] || "台风过境")
+const detailPreview = computed(() => detailUnits.value.length || detail.value?.locked || detail.value?.status !== "已抽取" ? [] : detail.value.candidates.slice(0, 3))
+const search = ref("")
+const stats: Record<string, [string, string, string, string, string, string]> = {
+  hq: ["1,236 份", "分析报告 812、工作经验方法 424", "3,980 条", "事实结论 123条、因素机理 123条、分析方法 1234条、问答对 1234条、研判案例 345条", "642 次", "累计共引用 123455 次"],
+  fj: ["486 份", "分析报告 312、工作经验方法 174", "1,412 条", "事实结论 42条、因素机理 38条、分析方法 286条、问答对 412条、研判案例 88条", "208 次", "累计共引用 28,410 次"],
+  md: ["372 份", "分析报告 246、工作经验方法 126", "1,086 条", "事实结论 35条、因素机理 52条、分析方法 214条、问答对 306条、研判案例 71条", "154 次", "累计共引用 17,820 次"],
+  qz: ["96 份", "分析报告 62、工作经验方法 34", "312 条", "事实结论 12条、因素机理 9条、分析方法 68条、问答对 92条、研判案例 23条", "46 次", "累计共引用 3,180 次"],
+  cf: ["74 份", "分析报告 48、工作经验方法 26", "236 条", "事实结论 8条、因素机理 14条、分析方法 52条、问答对 77条、研判案例 19条", "31 次", "累计共引用 2,460 次"]
+}
+const cards = computed(() => {
+  const values = stats[props.role]
+  return values ? ["已发布成果", "抽出知识单元", "本月被引用"].map((label, index) => ({ label, value: values[index * 2], note: values[index * 2 + 1] })) : []
+})
 const taxonomy = ref<Record<string, string[]>>({})
-const sampleFiles = ref<SampleFile[]>([])
-const filters = reactive({ lib: "all" as "all" | "pub" | "mine" | "other", type: "all", source: "all", keyword: "" })
-const uploadVisible = ref(false)
-const uploadForm = reactive({ name: "", size: "", type: "常规报告", scene: "月度运行分析", tags: ["月度运行分析"] as string[], sample: "" })
-const selectedFile = ref<File>()
-const reviewVisible = ref(false)
-const reviewDoc = ref<KnowledgeDocument>()
-const selectedTypes = ref<KnowledgeType[]>([])
-const editingId = ref("")
-const editText = ref("")
+const filters = reactive({ lib: "all" as "all" | "pub" | "mine" | "other", type: "all", source: props.initialSource || "all" })
+const ownLibrary = computed(() => ({ fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" })[props.role])
+const libraryOptions = computed<{ value: typeof filters.lib, label: string }[]>(() => [
+  { value: "all", label: "全部" }, { value: "pub", label: "通用库" },
+  ...(props.role === "hq" || props.role === "ex" ? [] : [{ value: "mine" as const, label: "本省库" }]),
+  { value: "other", label: "他省库" }
+])
+const sourceOptions = [["all", "全部"], ["本库上传", "本库上传"], ["经验成果库", "经验成果库同步"]]
+
+function libraryLabel(lib: string) {
+  return lib === "通用库" ? "通用库" : `${lib}库${lib === ownLibrary.value ? "（本省）" : ""}`
+}
+
+function libraryTone(lib: string) {
+  return lib === "通用库" ? "shared" : lib === ownLibrary.value ? "mine" : "other"
+}
+
+function uploadedAt(doc: DocumentView) {
+  const oldDates: Record<string, string> = { D1: "2026-11-05", D5: "2026-08-22", D6: "2026-05-30", D7: "2026-03-18", D8: "2025-12-10", D9: "2025-10-15", D10: "2026-06-03", D11: "2026-03-21" }
+  const date = doc.uploadedAt || oldDates[doc.id] || doc.by.match(/\d{4}-\d{2}-\d{2}/)?.[0]
+  return date || "—"
+}
+
+function uploader(doc: DocumentView) {
+  return doc.by.replace(/\s*[·]\s*(?:\d{4}-\d{2}(?:-\d{2})?|\d{2}-\d{2})$/, "")
+}
+
+function documentBody(doc: DocumentView) {
+  if (doc.locked) return "他省本地材料：目录可见，文件内容需授权后可查看。"
+  const focus: Record<string, string> = {
+    "月度运行分析": "本月全社会用电同比 +2.1%，较上月回落 3.4 个百分点。其中制造业用电同比 −1.8%，居民生活 +6.3%，第三产业 +4.0%。",
+    "迎峰度夏": "入夏以来最高负荷同比增长 4.8%，空调负荷占比约 34%。7—8 月持续高温期间，居民日电量多次刷新年内峰值。",
+    "外贸关税": "重点跟踪的纺织、鞋服、家电企业出口订单同比下降约 15%，部分企业将订单转移至东南亚。",
+    "农业排灌": "4 月以来降水偏少 42%，墒情低于 55% 的天数较常年多 6 天，机井普遍提前 9 天开机。",
+    "高载能": "高载能行业日电量连续 5 天低于近 30 天 P20 分位，负荷曲线平台整体下移，判定为限产而非计划检修。"
+  }
+  return `（原型示例正文，用于展示原文档内容）\n\n一、基本情况\n${focus[doc.scene] || "本期报告围绕用电态势、重点行业变化和影响因素开展分析。"}\n\n二、主要影响因素\n从需求侧看，工业生产节奏放缓与外贸订单回落是主要拖累；从气象侧看，气温较常年偏低，空调负荷贡献相应减少。\n\n三、后续关注\n持续跟踪重点企业订单、开工情况和极端天气影响，结合规则库与市场主体反馈研判下月用电增速。\n\n四、数据来源与说明\n本文为交互原型中的示例文本，非真实报告原文。`
+}
+
+async function openDetail(doc: DocumentView) {
+  detail.value = doc
+  try {
+    const units = (await getKnowledgeUnits({ role: props.role })).data
+    const stem = doc.name.replace(/\.[^.]+$/, "")
+    detailUnits.value = doc.locked ? [] : units.filter(unit => unit.src.includes(doc.name) || unit.src.includes(stem)).slice(0, 3)
+  } catch { detailUnits.value = [] }
+}
+
+async function requestAccess(doc: DocumentView) {
+  if (doc.accessStatus === "granted") { await openDetail(doc); return }
+  if (doc.accessStatus === "pending") return
+  try {
+    await requestDocumentAccess(doc.id, props.role)
+    ElMessage.success(`已向${doc.lib}省公司申请授权`)
+    await refresh()
+    if (import.meta.env.VITE_KB_MOCK !== "false") window.setTimeout(() => { refresh(); ElMessage.success(`${doc.lib}已审核通过，可查看内容`) }, 2700)
+  } catch (error) { ElMessage.error((error as Error).message) }
+}
 
 async function refresh() {
   loading.value = true
   try {
-    docs.value = (await getDocuments({ role: props.role, ...filters })).data
+    docs.value = (await getDocuments({ role: props.role, ...filters, keyword: search.value })).data
   } catch (error) { ElMessage.error((error as Error).message) } finally { loading.value = false }
 }
 
-getTaxonomy().then(({ data }) => { taxonomy.value = data })
-if (isMock) getSampleFiles().then(({ data }) => { sampleFiles.value = data })
-
-function pickSample(key: string) {
-  const sample = sampleFiles.value.find(item => item.k === key)
-  if (!sample) return
-  selectedFile.value = undefined
-  Object.assign(uploadForm, { sample: key, name: sample.name, size: "1.2 MB", type: sample.type, scene: sample.scene, tags: [sample.scene] })
-}
-
-function pickFile(event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0]
-  if (!file) return
-  selectedFile.value = file
-  uploadForm.sample = ""
-  uploadForm.name = file.name
-  uploadForm.size = `${(file.size / 1024 / 1024).toFixed(1)} MB`
-}
-
-async function submitUpload() {
-  try {
-    if (!isMock && !selectedFile.value) throw new Error("请选择要上传的文件")
-    const doc = (await uploadDocument({ role: props.role, name: uploadForm.name, size: uploadForm.size, type: uploadForm.type, scene: uploadForm.scene, tags: uploadForm.tags }, selectedFile.value)).data
-    uploadVisible.value = false
-    ElMessage.success("文档已进入待抽取列表")
-    await refresh()
-    emit("changed")
-    await openReview(doc.id)
-  } catch (error) { ElMessage.error((error as Error).message) }
-}
-
 async function syncPublished() {
+  syncing.value = true
   try {
     const count = (await syncPublishedDocuments(props.role)).data
-    ElMessage.success(count ? `已同步 ${count} 份新发布成果` : "当前没有待同步成果")
+    syncResult.value = count ? `✓ 已同步 ${count} 份新发布成果，标“待抽取”；可逐份点“按模板抽取”` : "当前没有待同步成果"
+    if (import.meta.env.VITE_KB_MOCK !== "false") sessionStorage.setItem(syncStorageKey, syncResult.value)
+    filters.source = "all"
     await refresh()
     emit("changed")
-  } catch (error) { ElMessage.error((error as Error).message) }
+  } catch (error) { ElMessage.error((error as Error).message) } finally { syncing.value = false }
 }
 
-async function openReview(id: string) {
-  try {
-    reviewDoc.value = (await getDocument(id, props.role)).data
-    selectedTypes.value = []
-    reviewVisible.value = true
-  } catch (error) { ElMessage.error((error as Error).message) }
-}
-
-async function extract() {
-  if (!reviewDoc.value) return
-  try {
-    reviewDoc.value = (await startExtraction(reviewDoc.value.id, props.role, selectedTypes.value.length ? selectedTypes.value : undefined)).data
-    ElMessage.success("已生成候选知识，请逐条校核")
-    await refresh()
-  } catch (error) { ElMessage.error((error as Error).message) }
-}
-
-async function decide(candidate: Candidate, action: "confirm" | "discard", content?: string) {
-  if (!reviewDoc.value) return
-  let reason = ""
-  if (action === "discard") {
-    try { reason = (await ElMessageBox.prompt("请填写丢弃原因", "丢弃候选知识", { inputValidator: value => !!value.trim() || "丢弃原因不能为空" })).value } catch { return }
-  }
-  try {
-    reviewDoc.value = (await reviewCandidate({ documentId: reviewDoc.value.id, candidateId: candidate.id, role: props.role, action, content, reason })).data
-    editingId.value = ""
-  } catch (error) { ElMessage.error((error as Error).message) }
-}
-
-async function confirmRemaining() {
-  if (!reviewDoc.value) return
-  for (const candidate of reviewDoc.value.candidates.filter(item => item.status === "pending")) await decide(candidate, "confirm")
-}
-
-async function finish() {
-  if (!reviewDoc.value) return
-  try {
-    const count = (await completeExtraction(reviewDoc.value.id, props.role)).data
-    reviewVisible.value = false
-    ElMessage.success(`已入库 ${count} 条知识单元`)
-    await refresh()
-    emit("changed")
-  } catch (error) { ElMessage.error((error as Error).message) }
-}
-
-watch(filters, refresh, { deep: true, immediate: true })
+getTaxonomy().then(({ data }) => { taxonomy.value = data })
+watch([filters, search, () => props.role], refresh, { deep: true, immediate: true })
+watch(() => props.initialSource, source => { filters.source = source || "all" })
 </script>
 
 <template>
   <div v-loading="loading">
     <div class="kb-toolbar">
       <span class="kb-toolbar-title">文档库</span>
-      <span class="kb-muted">保存报告与问答原文；抽取结果进入知识单元</span>
-      <el-button v-if="role === 'hq' || role === 'fj' || role === 'md'" @click="syncPublished">抽取新发布成果</el-button>
-      <el-button type="primary" :disabled="role === 'ex'" @click="uploadVisible = true">＋ 上传文档</el-button>
+      <span class="kb-muted">原样保存报告与问答，供检索和引用出处；上传后由平台统一抽取模型拆成知识单元</span>
     </div>
 
-    <el-alert title="经验成果库已接入（演示）" description="已发布成果只同步目录与链接；知识库按模板抽取后逐条校核，不重复保存成果正本。" type="info" show-icon :closable="false" style="margin-bottom: 16px" />
+    <section class="outcome-banner">
+      <div>
+        <strong>经验成果库已接入</strong>　成果库仍是报告和经验方法的“正本”（申报、评审、发布在那边做）；知识库不重复存文件，只同步<strong>已发布成果</strong>的目录和链接并做抽取。抽出的知识单元出处写成果编号，被引用次数回写成果库，作为成果应用的佐证。
+        <div v-if="syncResult" class="sync-result">{{ syncResult }}</div>
+      </div>
+      <div class="banner-actions"><el-button type="primary" :disabled="role === 'ex'" @click="router.push('/knowledge-base/upload')">＋ 上传文档</el-button><el-button :disabled="role === 'ex'" :loading="syncing" @click="syncPublished">同步成果</el-button></div>
+    </section>
 
-    <div class="kb-filter">
-      <el-select v-model="filters.lib" style="width: 130px"><el-option label="全部库房" value="all" /><el-option label="通用库" value="pub" /><el-option label="本省库" value="mine" /><el-option label="他省库" value="other" /></el-select>
-      <el-select v-model="filters.type" style="width: 150px"><el-option label="全部文档类型" value="all" /><el-option v-for="item in taxonomy['文档类型'] || []" :key="item" :label="item" :value="item" /></el-select>
-      <el-select v-model="filters.source" style="width: 160px"><el-option label="全部来源" value="all" /><el-option label="本库上传" value="本库上传" /><el-option label="经验成果库" value="经验成果库" /></el-select>
-      <el-input v-model="filters.keyword" clearable placeholder="搜索文档名称" style="width: 220px" />
+    <div v-if="cards.length" class="document-stats"><div v-for="card in cards" :key="card.label" class="document-stat"><div><span>{{ card.label }}</span><strong>{{ card.value }}</strong></div><small>{{ card.note }}</small></div></div>
+
+    <div class="kb-filter documents-filter">
+      <span class="filter-label">库房</span><button v-for="option in libraryOptions" :key="option.value" type="button" class="doc-chip" :class="{ active: filters.lib === option.value }" @click="filters.lib = option.value">{{ option.label }}</button>
+      <span class="filter-label">来源</span><button v-for="option in sourceOptions" :key="option[0]" type="button" class="doc-chip" :class="{ active: filters.source === option[0] }" @click="filters.source = option[0]">{{ option[1] }}</button>
+      <span class="filter-label">类型</span><button type="button" class="doc-chip" :class="{ active: filters.type === 'all' }" @click="filters.type = 'all'">全部</button><button v-for="item in taxonomy['文档类型'] || []" :key="item" type="button" class="doc-chip" :class="{ active: filters.type === item }" @click="filters.type = item">{{ item }}</button>
+      <el-input v-model="search" class="document-search" clearable placeholder="搜索" />
     </div>
 
-    <el-table :data="docs" border empty-text="暂无文档">
-      <el-table-column prop="name" label="文档" min-width="280" show-overflow-tooltip />
-      <el-table-column prop="source" label="来源" width="110" />
-      <el-table-column prop="type" label="类型" width="100" />
-      <el-table-column prop="lib" label="库房" width="90" />
-      <el-table-column prop="scene" label="场景" min-width="130" />
-      <el-table-column prop="by" label="上传 / 来源" min-width="175" show-overflow-tooltip />
-      <el-table-column prop="extractedCount" label="抽出知识" width="95" align="right" />
-      <el-table-column label="状态" width="120"><template #default="scope"><el-tag :type="scope.row.locked ? 'warning' : scope.row.status === '已抽取' ? 'success' : 'info'">{{ scope.row.locked ? '内容需授权' : scope.row.status }}</el-tag></template></el-table-column>
-      <el-table-column label="操作" width="132" fixed="right"><template #default="scope"><el-button v-if="scope.row.canExtract" link type="primary" @click="openReview(scope.row.id)">{{ scope.row.status === '待逐条校核' ? '继续校核' : scope.row.status === '待抽取' ? '按模板抽取' : '重新抽取' }}</el-button><span v-else class="kb-muted">目录可见</span></template></el-table-column>
+    <el-table :data="docs" class="documents-table" empty-text="暂无文档">
+      <el-table-column label="文档" min-width="280"><template #default="scope"><button class="document-name" :title="scope.row.name" @click="openDetail(scope.row as DocumentView)">{{ scope.row.name }}{{ scope.row.locked ? '（目录）' : '' }}</button><div class="document-size">{{ scope.row.size }}</div></template></el-table-column>
+      <el-table-column label="来源" width="108"><template #default="scope"><span class="source-tag" :data-source="scope.row.source">{{ scope.row.source === '经验成果库' ? '成果库' : '本库上传' }}</span></template></el-table-column>
+      <el-table-column label="类型" width="90"><template #default="scope">{{ scope.row.status === '待抽取' ? '' : scope.row.type }}</template></el-table-column>
+      <el-table-column label="库房" min-width="138"><template #default="scope"><span v-if="scope.row.status !== '待抽取'" class="library-tag" :data-tone="libraryTone(scope.row.lib)">{{ libraryLabel(scope.row.lib) }}</span></template></el-table-column>
+      <el-table-column label="场景" min-width="110"><template #default="scope">{{ scope.row.status === '待抽取' ? '' : scope.row.scene }}</template></el-table-column>
+      <el-table-column label="上传人" min-width="150" show-overflow-tooltip><template #default="scope">{{ uploader(scope.row as DocumentView) }}</template></el-table-column>
+      <el-table-column label="上传时间" width="118"><template #default="scope">{{ uploadedAt(scope.row as DocumentView) }}</template></el-table-column>
+      <el-table-column prop="extractedCount" label="抽出知识单元" width="125" align="right" />
+      <el-table-column label="状态" width="118"><template #default="scope"><span class="document-status" :data-status="scope.row.locked ? 'locked' : scope.row.status">{{ scope.row.locked ? '需授权' : scope.row.accessStatus === 'granted' ? '已授权' : scope.row.status }}</span></template></el-table-column>
+      <el-table-column label="操作" width="120" fixed="right"><template #default="scope"><el-button v-if="scope.row.canExtract" size="small" :type="scope.row.status === '待抽取' ? 'primary' : 'default'" @click="router.push({ path: '/knowledge-base/upload', query: { documentId: scope.row.id } })">{{ scope.row.status === '待逐条校核' ? '继续校核' : scope.row.status === '待抽取' ? '按模板抽取' : '重新抽取' }}</el-button><el-button v-else-if="scope.row.lib !== ownLibrary && scope.row.lib !== '通用库' && role !== 'hq' && role !== 'ex'" size="small" :disabled="scope.row.accessStatus === 'pending'" @click="requestAccess(scope.row as DocumentView)">{{ scope.row.accessStatus === 'pending' ? '待审核' : scope.row.accessStatus === 'granted' ? '查看' : '申请授权' }}</el-button></template></el-table-column>
     </el-table>
-
-    <el-dialog v-model="uploadVisible" title="上传文档" width="min(620px, 95vw)">
-      <el-form label-width="90px">
-        <el-form-item label="选择文件"><input type="file" accept=".pdf,.doc,.docx,.xls,.xlsx" @change="pickFile"></el-form-item>
-        <el-form-item v-if="sampleFiles.length" label="示例文件"><el-select v-model="uploadForm.sample" clearable placeholder="或选一份原型示例文件" @change="pickSample"><el-option v-for="file in sampleFiles" :key="file.k" :label="file.name" :value="file.k" /></el-select></el-form-item>
-        <el-form-item label="文件名称"><el-input v-model="uploadForm.name" /></el-form-item>
-        <el-form-item label="文档类型"><el-select v-model="uploadForm.type"><el-option v-for="item in taxonomy['文档类型'] || []" :key="item" :label="item" :value="item" /></el-select></el-form-item>
-        <el-form-item label="业务场景"><el-select v-model="uploadForm.scene"><el-option v-for="item in taxonomy['场景'] || []" :key="item" :label="item" :value="item" /></el-select></el-form-item>
-        <el-form-item label="标签"><el-select v-model="uploadForm.tags" multiple filterable allow-create default-first-option><el-option v-for="item in taxonomy['场景'] || []" :key="item" :label="item" :value="item" /></el-select></el-form-item>
-      </el-form>
-      <template #footer><el-button @click="uploadVisible = false">取消</el-button><el-button type="primary" @click="submitUpload">保存并准备抽取</el-button></template>
-    </el-dialog>
-
-    <el-dialog v-model="reviewVisible" :title="reviewDoc?.name || '文档抽取'" width="min(850px, 95vw)">
-      <template v-if="reviewDoc">
-        <p class="kb-muted">{{ reviewDoc.type }} · {{ reviewDoc.lib }}库 · {{ reviewDoc.scene }} · {{ reviewDoc.size }}</p>
-        <div class="kb-actions">
-          <el-select v-model="selectedTypes" multiple collapse-tags clearable placeholder="抽取模板（默认按文档类型）" style="width: 320px"><el-option v-for="item in knowledgeTypes" :key="item" :label="item" :value="item" /></el-select>
-          <el-button type="primary" @click="extract">{{ reviewDoc.status === '已抽取' ? '重新抽取' : '按所选模板抽取' }}</el-button>
-        </div>
-        <el-divider />
-        <template v-if="reviewDoc.candidates.length">
-          <div class="kb-actions"><span class="kb-muted">已确认 {{ reviewDoc.candidates.filter(item => item.status === 'confirmed').length }} 条 · 待处理 {{ reviewDoc.candidates.filter(item => item.status === 'pending').length }} 条</span><el-button size="small" @click="confirmRemaining">其余全部确认</el-button></div>
-          <div class="kb-list candidate-list">
-            <div v-for="candidate in reviewDoc.candidates" :key="candidate.id" class="kb-card">
-              <div class="kb-card-head"><el-tag>{{ candidate.type }}</el-tag><h3>{{ candidate.title }}</h3><el-tag :type="candidate.status === 'confirmed' ? 'success' : candidate.status === 'discarded' ? 'info' : 'warning'">{{ candidate.status === 'pending' ? '待处理' : candidate.status === 'confirmed' ? '已确认' : '已丢弃' }}</el-tag></div>
-              <p class="kb-muted">{{ candidate.src }} · 抽取置信度 {{ candidate.conf }} {{ candidate.need }}</p>
-              <el-input v-if="editingId === candidate.id" v-model="editText" type="textarea" :rows="4" />
-              <p v-else class="kb-pre">{{ candidate.content }}</p>
-              <div v-if="candidate.status === 'pending'" class="kb-actions">
-                <template v-if="editingId === candidate.id"><el-button type="primary" size="small" @click="decide(candidate, 'confirm', editText)">保存并确认</el-button><el-button size="small" @click="editingId = ''">取消</el-button></template>
-                <template v-else><el-button type="primary" size="small" @click="decide(candidate, 'confirm')">确认</el-button><el-button size="small" @click="editingId = candidate.id; editText = candidate.content">修改</el-button><el-button size="small" @click="decide(candidate, 'discard')">丢弃</el-button></template>
-              </div>
-            </div>
-          </div>
-        </template>
-        <el-empty v-else description="选择抽取模板后生成候选知识" />
-      </template>
-      <template #footer><el-button @click="reviewVisible = false">关闭</el-button><el-button type="primary" :disabled="reviewDoc?.status !== '待逐条校核' || !reviewDoc?.candidates.some(item => item.status === 'confirmed')" @click="finish">完成入库</el-button></template>
+    <el-dialog :model-value="!!detail" :title="detail?.name" width="min(880px, 92vw)" @close="detail = undefined">
+      <template v-if="detail"><div class="detail-meta"><div v-for="item in detailMeta" :key="item[0]"><span>{{ item[0] }}</span>{{ item[1] }}</div></div><h4>文件内容</h4><div class="document-body">{{ documentBody(detail) }}</div><div v-if="!detail.locked" class="detail-chips"><el-tag v-if="detail.status !== '待抽取'" type="success">场景：{{ detail.scene }}</el-tag><el-tag type="success">二级标签：{{ detailTag }}</el-tag></div><h4>抽出知识单元（{{ detail.locked || detail.status === '待抽取' ? 0 : detail.extractedCount }}）</h4><div v-if="detailUnits.length || detailPreview.length" class="detail-units"><div v-for="unit in detailUnits" :key="unit.id"><el-tag size="small">{{ unit.type }}</el-tag><strong>{{ unit.title }}</strong><p>{{ unit.content }}</p><small>出处：{{ unit.src }} · 适用：{{ unit.scope }} · 有效期至 {{ unit.until }} · 贡献：{{ unit.by }}</small></div><div v-for="unit in detailPreview" :key="unit.id"><el-tag size="small">{{ unit.type }}</el-tag><strong>{{ unit.title }}</strong><p>{{ unit.content }}</p><small>出处：{{ detail.name }} · {{ unit.src }} · 适用：{{ detail.scene }} · {{ detail.lib }}</small></div><small v-if="detailPreview.length">原型展示前 {{ detailPreview.length }} 条，完整 {{ detail.extractedCount }} 条已入库。</small></div><el-empty v-else :description="detail.locked ? '他省材料：目录可见，内容需授权。' : '尚未抽取知识单元，可回到列表点“按模板抽取”。'" :image-size="64" /></template>
     </el-dialog>
   </div>
 </template>
 
 <style lang="scss" scoped>
-.candidate-list { margin-top: 16px; max-height: 55vh; overflow: auto; }
+.outcome-banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--kb-line);
+  border-left: 4px solid #2455c8;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--kb-ink);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.outcome-banner > div { flex: 1 1 520px; }
+.banner-actions { display: flex; gap: 8px; }
+.banner-actions :deep(.kb-button) { margin: 0; }
+.document-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.document-stat { padding: 14px 16px; border: 1px solid var(--kb-line); border-radius: 12px; background: #fff; }
+.document-stat div { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.document-stat span, .document-stat small { color: var(--kb-muted); font-size: 12px; }
+.document-stat strong { color: var(--kb-ink); font-size: 20px; }
+.document-stat small { display: block; margin-top: 6px; }
+.outcome-banner strong:first-child { font-size: 13px; }
+.sync-result { color: #1b6b36; font-size: 12px; font-weight: 600; }
+
+.kb-filter.documents-filter {
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  background: #fff;
+}
+.filter-label { color: var(--kb-muted); font-size: 13px; }
+.filter-label:not(:first-child) { margin-left: 16px; }
+.doc-chip {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid #ccd6e5;
+  border-radius: 18px;
+  background: #fff;
+  color: #425570;
+  font-size: 13px;
+  cursor: pointer;
+}
+.doc-chip:hover { border-color: #8eaae4; color: #2455c8; }
+.doc-chip.active { border-color: #2455c8; background: #2455c8; color: #fff; }
+.document-search { width: 160px; margin-left: auto; }
+
+.documents-table { border: 1px solid var(--kb-line); border-radius: 12px; overflow: hidden; }
+.documents-table :deep(.kb-table__header th) { background: #f7f9fc; color: #53627a; font-size: 13px; font-weight: 600; }
+.documents-table :deep(.kb-table__body td) { color: var(--kb-ink); font-size: 13px; }
+.document-name { max-width: 100%; padding: 0; border: 0; background: transparent; color: #2455c8; font-size: 13px; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; cursor: pointer; }
+.document-name:hover { text-decoration: underline; }
+.document-size { color: var(--kb-muted); font-size: 12px; }
+.source-tag,
+.library-tag { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
+.source-tag { background: #eef1f5; color: #3a4655; }
+.source-tag[data-source="经验成果库"] { background: #f3eefb; color: #5b2e9c; }
+.library-tag { background: #eef1f5; color: #56616f; }
+.library-tag[data-tone="mine"] { background: #e6f4f1; color: #0f5c44; }
+.library-tag[data-tone="shared"] { background: #14325e; color: #fff; }
+.document-status { color: #1b6b36; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.document-status[data-status="待抽取"],
+.document-status[data-status="locked"] { color: #9a3412; }
+.document-status[data-status="待逐条校核"] { color: #2455c8; }
+.detail-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 24px; color: #3a4655; font-size: 12px; }
+.detail-meta span { display: inline-block; min-width: 64px; color: #8e99a8; }
+.document-body { padding: 12px 14px; border-radius: 10px; background: #f7f8fa; font-size: 13px; line-height: 1.8; white-space: pre-line; }
+.detail-chips { display: flex; gap: 8px; margin-top: 16px; }
+.detail-units > div { margin-bottom: 10px; padding: 12px 14px; border: 1px solid var(--kb-line); border-radius: 10px; }
+.detail-units strong { margin-left: 8px; font-size: 14px; }
+.detail-units p { white-space: pre-line; font-size: 13px; }
+.detail-units small { color: var(--kb-muted); }
+
+@media (max-width: 900px) {
+  .document-stats { grid-template-columns: 1fr; }
+  .filter-label:not(:first-child) { margin-left: 0; }
+}
 </style>

@@ -5,18 +5,23 @@ export const qualityLabels = ["草稿", "本单位认可", "专家认证", "后�
 
 export const actionLabels: Record<UnitAction, string> = {
   "confirm-city": "地市确认",
+  "revise-return": "修改后重新确认",
+  "discard-city": "丢弃",
   "submit-province": "提交省级",
   "approve-province": "审核通过",
+  "approve-province-expert": "通过并提请专家认证",
   "reject-city": "退回地市",
   "recognize": "省级认可",
+  "reject-draft": "退回修改",
   "request-expert": "提请专家认证",
   "certify": "专家认证通过",
+  "reject-expert": "提修改意见",
   "verify": "登记后验验证",
   "request-share": "申请全网共享",
   "publish": "发布到通用库",
   "trial": "先试用",
   "reject-share": "退回省级库",
-  "cite": "引用",
+  "cite": "复制引用",
   "request-access": "申请查看"
 }
 

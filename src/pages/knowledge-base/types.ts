@@ -2,7 +2,7 @@ export type RoleCode = "fj" | "qz" | "md" | "cf" | "hq" | "ex"
 export type KnowledgeType = "事实结论" | "因素机理" | "分析方法" | "问答对" | "研判案例"
 export type UnitStage = "c0" | "c1" | "p" | "s" | "g"
 export type QualityLevel = 0 | 1 | 2 | 3
-export type UnitAction = "confirm-city" | "submit-province" | "approve-province" | "reject-city" | "recognize" | "request-expert" | "certify" | "verify" | "request-share" | "publish" | "trial" | "reject-share" | "cite" | "request-access"
+export type UnitAction = "confirm-city" | "revise-return" | "discard-city" | "submit-province" | "approve-province" | "approve-province-expert" | "reject-city" | "recognize" | "reject-draft" | "request-expert" | "certify" | "reject-expert" | "verify" | "request-share" | "publish" | "trial" | "reject-share" | "cite" | "request-access"
 
 export interface KnowledgeUnit {
   id: string
@@ -24,6 +24,7 @@ export interface KnowledgeUnit {
   how?: string
   origin?: string
   trial?: boolean
+  returnReason?: string
   shareScope?: string
   version?: number
   versions?: { version: number, content: string, at: string }[]
@@ -52,6 +53,7 @@ export interface CreateUnitInput {
   content: string
   src: string
   scope: string
+  attachmentName?: string
 }
 
 export interface UnitActionInput {
@@ -60,6 +62,7 @@ export interface UnitActionInput {
   action: UnitAction
   reason?: string
   shareScope?: string
+  experts?: string[]
 }
 
 export interface Candidate {
@@ -81,6 +84,7 @@ export interface KnowledgeDocument {
   lib: string
   scene: string
   by: string
+  uploadedAt?: string
   extractedCount: number
   status: "待抽取" | "待逐条校核" | "已抽取"
   size: string
@@ -100,6 +104,7 @@ export interface DocumentFilters {
 export interface DocumentView extends KnowledgeDocument {
   locked: boolean
   canExtract: boolean
+  accessStatus?: "none" | "pending" | "granted"
 }
 
 export interface UploadDocumentInput {
@@ -130,6 +135,7 @@ export interface QaResult {
   question: string
   answer?: QaAnswer
   matchedUnit?: UnitView
+  matchedUnits?: UnitView[]
   references: UnitView[]
 }
 
@@ -141,6 +147,9 @@ export interface QaActionInput {
   content?: string
   referenceIds?: string[]
   assignee?: RoleCode
+  assignees?: RoleCode[]
+  assigneeNames?: string[]
+  recipients?: { name: string, role: RoleCode }[]
 }
 
 export interface TodoItem {
@@ -148,9 +157,12 @@ export interface TodoItem {
   title: string
   category: string
   sourceId: string
-  actions: UnitAction[] | ("grant-access" | "deny-access" | "complete-supplement")[]
+  actions: UnitAction[] | ("grant-access" | "deny-access" | "complete-supplement" | "confirm-supplement" | "confirm-tag" | "merge-tag" | "submit-reply" | "transfer-expert" | "approve-tag" | "keep-tag" | "approve-type" | "reject-type")[]
   status: string
   owner: string
+  content?: string
+  note?: string
+  checks?: string[]
 }
 
 export interface OperationsData {
@@ -159,6 +171,18 @@ export interface OperationsData {
   tasks: { id: string, title: string, action: string, done: string }[]
   taxonomy: Record<string, string[]>
   extensions: { t: string, parent: string, unit: string, prov: string, n: number, st: string }[]
+  taxonomyVersions?: string[]
+  typeRequests?: { name: string, unit: string, status: string }[]
+}
+
+export interface TaxonomyActionInput {
+  role: RoleCode
+  action: "add-unified" | "rename-unified" | "merge-unified" | "add-extension" | "request-type" | "request-unified" | "confirm-extension" | "include-unified" | "keep-provincial" | "approve-type" | "reject-type"
+  group?: string
+  name: string
+  target?: string
+  description?: string
+  templates?: KnowledgeType[]
 }
 
 export interface LibrarySummary {

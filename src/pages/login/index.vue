@@ -1,209 +1,78 @@
-<script lang="ts" setup>
-import type { FormRules } from "element-plus"
-import type { LoginRequestData } from "./apis/type"
-import ThemeSwitch from "@@/components/ThemeSwitch/index.vue"
-import { Key, Loading, Lock, Picture, User } from "@element-plus/icons-vue"
-import { useSettingsStore } from "@/pinia/stores/settings"
-import { useUserStore } from "@/pinia/stores/user"
-import { getCaptchaApi, loginApi } from "./apis"
-import Owl from "./components/Owl.vue"
-import { useFocus } from "./composables/useFocus"
+<script setup lang="ts">
+import { ElMessage } from "element-plus"
+import { ref } from "vue"
+import { useRoute, useRouter } from "vue-router"
+import { isMicroApp, mockLogin } from "@/auth/session"
 
 const route = useRoute()
-
 const router = useRouter()
+const username = ref("admin")
+const password = ref("12345678")
 
-const userStore = useUserStore()
-
-const settingsStore = useSettingsStore()
-
-const { isFocus, handleBlur, handleFocus } = useFocus()
-
-/** 登录表单元素的引用 */
-const loginFormRef = useTemplateRef("loginFormRef")
-
-/** 登录按钮 Loading */
-const loading = ref(false)
-
-/** 验证码图片 URL */
-const codeUrl = ref("")
-
-/** 登录表单数据 */
-const loginFormData: LoginRequestData = reactive({
-  username: "admin",
-  password: "12345678",
-  code: ""
-})
-
-/** 登录表单校验规则 */
-const loginFormRules: FormRules = {
-  username: [
-    { required: true, message: "请输入用户名", trigger: "blur" }
-  ],
-  password: [
-    { required: true, message: "请输入密码", trigger: "blur" },
-    { min: 8, max: 16, message: "长度在 8 到 16 个字符", trigger: "blur" }
-  ],
-  code: [
-    { required: true, message: "请输入验证码", trigger: "blur" }
-  ]
+function login() {
+  try {
+    mockLogin(username.value, password.value)
+    const redirect = typeof route.query.redirect === "string" ? route.query.redirect : ""
+    router.replace(redirect.startsWith("/") && !redirect.startsWith("//") ? redirect : "/knowledge-base")
+  } catch (error) {
+    ElMessage.error((error as Error).message)
+  }
 }
-
-/** 登录 */
-function handleLogin() {
-  loginFormRef.value?.validate((valid) => {
-    if (!valid) {
-      ElMessage.error("表单校验不通过")
-      return
-    }
-    loading.value = true
-    loginApi(loginFormData).then(({ data }) => {
-      userStore.setToken(data.token)
-      router.push(route.query.redirect ? decodeURIComponent(route.query.redirect as string) : "/")
-    }).catch(() => {
-      createCode()
-      loginFormData.password = ""
-    }).finally(() => {
-      loading.value = false
-    })
-  })
-}
-
-/** 创建验证码 */
-function createCode() {
-  // 清空已输入的验证码
-  loginFormData.code = ""
-  // 清空验证图片
-  codeUrl.value = ""
-  // 获取验证码图片
-  getCaptchaApi().then((res) => {
-    codeUrl.value = res.data
-  })
-}
-
-// 初始化验证码
-createCode()
 </script>
 
 <template>
-  <div class="login-container">
-    <ThemeSwitch v-if="settingsStore.showThemeSwitch" class="theme-switch" />
-    <Owl :close-eyes="isFocus" />
+  <div class="login-page">
     <div class="login-card">
-      <div class="title">
-        <img src="@@/assets/images/layouts/logo-text-2.png">
-      </div>
-      <div class="content">
-        <el-form ref="loginFormRef" :model="loginFormData" :rules="loginFormRules" @keyup.enter="handleLogin">
-          <el-form-item prop="username">
-            <el-input
-              v-model.trim="loginFormData.username"
-              placeholder="用户名"
-              type="text"
-              tabindex="1"
-              :prefix-icon="User"
-              size="large"
-            />
-          </el-form-item>
-          <el-form-item prop="password">
-            <el-input
-              v-model.trim="loginFormData.password"
-              placeholder="密码"
-              type="password"
-              tabindex="2"
-              :prefix-icon="Lock"
-              size="large"
-              show-password
-              @blur="handleBlur"
-              @focus="handleFocus"
-            />
-          </el-form-item>
-          <el-form-item prop="code">
-            <el-input
-              v-model.trim="loginFormData.code"
-              placeholder="验证码"
-              type="text"
-              tabindex="3"
-              :prefix-icon="Key"
-              maxlength="7"
-              size="large"
-              @blur="handleBlur"
-              @focus="handleFocus"
-            >
-              <template #append>
-                <el-image :src="codeUrl" draggable="false" @click="createCode">
-                  <template #placeholder>
-                    <el-icon>
-                      <Picture />
-                    </el-icon>
-                  </template>
-                  <template #error>
-                    <el-icon>
-                      <Loading />
-                    </el-icon>
-                  </template>
-                </el-image>
-              </template>
-            </el-input>
-          </el-form-item>
-          <el-button :loading="loading" type="primary" size="large" @click.prevent="handleLogin">
-            登 录
-          </el-button>
-        </el-form>
-      </div>
+      <h1>用电需求分析知识库</h1>
+      <template v-if="isMicroApp">
+        <p>主应用尚未提供登录会话，请先在主应用登录后再打开知识库。</p>
+      </template>
+      <template v-else>
+        <p>演示登录</p>
+        <el-input v-model.trim="username" placeholder="用户名" @keyup.enter="login" />
+        <el-input v-model="password" type="password" show-password placeholder="密码" @keyup.enter="login" />
+        <p class="hint">
+          admin / 12345678 或 editor / 12345678
+        </p>
+        <el-button type="primary" @click="login">
+          登录
+        </el-button>
+      </template>
     </div>
   </div>
 </template>
 
-<style lang="scss" scoped>
-.login-container {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
+<style scoped>
+.login-page {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.login-card {
+  width: min(420px, 100%);
+  padding: 36px;
+  border: 1px solid #dce4ef;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 8px 30px #1d3e7012;
+}
+h1 {
+  margin: 0 0 16px;
+  font-size: 22px;
+  color: #172b4d;
+}
+p {
+  color: #62748e;
+}
+.kb-input {
+  margin: 8px 0;
+}
+.hint {
+  font-size: 12px;
+}
+.kb-button {
   width: 100%;
-  min-height: 100%;
-  .theme-switch {
-    position: fixed;
-    top: 5%;
-    right: 5%;
-    cursor: pointer;
-  }
-  .login-card {
-    width: 480px;
-    max-width: 90%;
-    border-radius: 20px;
-    box-shadow: 0 0 10px #dcdfe6;
-    background-color: var(--el-bg-color);
-    overflow: hidden;
-    .title {
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      height: 150px;
-      img {
-        height: 100%;
-      }
-    }
-    .content {
-      padding: 20px 50px 50px 50px;
-      :deep(.el-input-group__append) {
-        padding: 0;
-        overflow: hidden;
-        .el-image {
-          width: 100px;
-          height: 40px;
-          border-left: 0px;
-          user-select: none;
-          cursor: pointer;
-          text-align: center;
-        }
-      }
-      .el-button {
-        width: 100%;
-        margin-top: 10px;
-      }
-    }
-  }
+  margin-top: 12px;
 }
 </style>

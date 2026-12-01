@@ -68,6 +68,7 @@ pnpm i # 安装依赖
 pnpm dev # 启动服务
 pnpm build:staging # 打包构建预发布环境
 pnpm build # 打包构建生产环境
+pnpm build:micro # 构建 single-spa / SystemJS 子应用
 pnpm preview # 先执行打包构建命令生成 dist 目录后再执行以下预览命令
 pnpm lint # 代码校验与格式化
 pnpm test # 单元测试
@@ -80,7 +81,6 @@ pnpm test # 单元测试
 - 框架: Vue 3.5
 - 打包构建工具: Vite 7
 - 路由管理: Vue Router 5
-- 状态管理: Pinia 3
 - UI 组件库: Element Plus
 - CSS 预处理器: Scss
 - 代码校验与格式化: ESLint
@@ -91,51 +91,26 @@ pnpm test # 单元测试
 ### 目录结构
 
 ```sh
-v3-admin-vite
-├─ .husky                # commit 时进行代码校验和格式化
-├─ .vscode               # vscode 配置和插件
-├─ public
-│  ├─ favicon.ico        # 网站头像
-│  ├─ app-loading.css    # 首屏 loading 动画
-│  └─ detect-ie.js       # 检测 ie
+knowledge-base-platform
 ├─ src
-│  ├─ common             # 通用目录
-│  │  ├─ apis            # 通用目录 - 接口
-│  │  ├─ assets          # 通用目录 - 静态资源
-│  │  ├─ components      # 通用目录 - 组件
-│  │  ├─ composables     # 通用目录 - 组合式函数
-│  │  ├─ constants       # 通用目录 - 常量
-│  │  └─ utils           # 通用目录 - 工具函数
-│  ├─ http               # 网络请求
-│  ├─ layouts            # 布局
-│  ├─ pages              # 页面
-│  │  └─ login           # 登录模块
-│  │     ├─ apis         # 登录模块 - 私有接口
-│  │     ├─ components   # 登录模块 - 私有组件
-│  │     ├─ composables  # 登录模块 - 私有组合式函数
-│  │     ├─ images       # 登录模块 - 私有图片
-│  │     └─ index.vue    # 登录模块 - 页面
-│  ├─ pinia              # 状态管理
-│  ├─ plugins            # 插件（全局组件、自定义指令等）
-│  ├─ router             # 路由
-│  ├─ App.vue            # 入口页面
-│  └─ main.ts            # 入口文件
-├─ tests                 # 单元测试
-├─ types                 # 类型声明
-│  └─ auto               # 自动生成的类型（禁止手动修改）
-├─ .editorconfig         # 编辑器配置
-├─ .env                  # 所有环境
-├─ .env.development      # 开发环境
-├─ .env.production       # 生产环境
-├─ .env.staging          # 预发布环境
-├─ eslint.config.js      # eslint 配置
-├─ tsconfig.json         # ts 配置
-├─ uno.config.ts         # unocss 配置
-└─ vite.config.ts        # vite 配置
+│  ├─ auth/session.ts          # 主应用会话与本地演示登录
+│  ├─ http/axios.ts            # 知识库接口请求
+│  ├─ pages/knowledge-base     # 五个 Tab、新增和上传流程、业务 Mock
+│  ├─ pages/login/index.vue    # 独立运行的演示登录
+│  ├─ router/index.ts          # 知识库路由与登录守卫
+│  ├─ styles                   # kb 命名空间和基础样式
+│  ├─ App.vue                  # 页面根组件
+│  ├─ main.ts                  # 独立站点入口
+│  └─ micro.ts                 # single-spa 生命周期入口
+├─ tests                       # 业务和接入测试
+├─ types/auto                  # 自动生成的类型（禁止手动修改）
+├─ docs/主应用接入.md           # SystemJS 接入约定
+├─ .env.micro                  # 子应用构建环境
+└─ vite.config.ts              # 独立站点与子应用构建
 ```
 
 - 保持目录结构清晰，遵循现有目录规范
-- 同一个业务逻辑的代码和资源应当被收拢到了一起，避免在不同的目录间来回跳跃 (例如登录模块的接口应该放在 `src/pages/login/apis` 而不是 `src/common/apis`)
+- 同一个业务逻辑的代码和资源应当被收拢到一起，例如知识库接口和 Mock 都放在 `src/pages/knowledge-base`。
 
 ## 约定
 

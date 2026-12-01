@@ -1,4 +1,4 @@
-import type { Candidate, DocumentFilters, DocumentView, Factor, KnowledgeDocument, KnowledgeType, KnowledgeUnit, LibrarySummary, OperationsData, QaAnswer, QaResult, RoleCode, SampleFile, TodoItem, UnitAction, UnitFilters, UnitView, UploadDocumentInput } from "../types"
+import type { Candidate, DocumentFilters, DocumentView, Factor, KnowledgeDocument, KnowledgeType, KnowledgeUnit, LibrarySummary, OperationsData, QaAnswer, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitAction, UnitFilters, UnitView, UploadDocumentInput } from "../types"
 import seed from "./seed.json"
 
 const STORAGE_KEY = "knowledge-base-mock-v1"
@@ -15,12 +15,19 @@ interface MockState {
   units: KnowledgeUnit[]
   documents: KnowledgeDocument[]
   access: Record<string, { status: "pending" | "granted" | "denied", from: string, lib: string, unitId: string }>
+  documentAccess: Record<string, "pending" | "granted">
   expertQueue: string[]
   evaluationCount: number
   evaluated: string[]
   feedback: { question: string, helpful: boolean, at: string }[]
-  supplements: { id: string, question: string, from: RoleCode, assignee: RoleCode }[]
+  supplements: { id: string, question: string, from: RoleCode, assignee: RoleCode, assigneeName?: string, note?: string, content?: string }[]
   operationResults: Record<string, string>
+  expertMention: { reply?: string, transfer?: string[] }
+  extensions: OperationsData["extensions"]
+  taxonomy: Record<string, string[]>
+  typeTemplates: Record<string, KnowledgeType[]>
+  taxonomyVersions: string[]
+  typeRequests: { name: string, unit: string, status: string }[]
   syncDone: boolean
 }
 
@@ -29,12 +36,19 @@ function initialState(): MockState {
     units: structuredClone(seed.units) as unknown as KnowledgeUnit[],
     documents: structuredClone(seed.documents) as KnowledgeDocument[],
     access: {},
+    documentAccess: {},
     expertQueue: ["Q4"],
     evaluationCount: 103,
     evaluated: [],
     feedback: [],
     supplements: [],
     operationResults: {},
+    expertMention: {},
+    extensions: structuredClone(seed.extensions),
+    taxonomy: structuredClone(seed.taxonomy),
+    typeTemplates: { "常规报告": ["研判案例", "事实结论"], "专题报告": ["分析方法", "因素机理"], "领导问答": ["问答对"], "常态分析": ["因素机理"] },
+    taxonomyVersions: ["v2.4 · 2026-11-08 · 统一分类与抽取模板更新"],
+    typeRequests: [],
     syncDone: false
   }
 }
@@ -49,6 +63,13 @@ function db() {
       state = initialState()
     }
     state.supplements ||= []
+    state.documentAccess ||= {}
+    state.extensions ||= structuredClone(seed.extensions)
+    state.taxonomy ||= structuredClone(seed.taxonomy)
+    state.typeTemplates ||= { "常规报告": ["研判案例", "事实结论"], "专题报告": ["分析方法", "因素机理"], "领导问答": ["问答对"], "常态分析": ["因素机理"] }
+    state.taxonomyVersions ||= ["v2.4 · 2026-11-08 · 统一分类与抽取模板更新"]
+    state.typeRequests ||= []
+    state.expertMention ||= {}
   }
   return state
 }
@@ -99,18 +120,20 @@ function actionsFor(unit: KnowledgeUnit, role: RoleCode): UnitAction[] {
   const own = roleInfo[role]
   const actions: UnitAction[] = []
   if (own.city && unit.city === own.city && unit.stage === "c0") {
-    actions.push(unit.lv === 0 ? "confirm-city" : "submit-province")
+    if (unit.returnReason) actions.push("confirm-city", "revise-return")
+    else if (unit.lv === 0) actions.push("confirm-city", "discard-city")
+    else actions.push("submit-province")
   }
   if (!own.city && role !== "hq" && role !== "ex" && unit.lib === own.lib) {
-    if (unit.stage === "c1") actions.push("approve-province", "reject-city")
-    if (unit.stage === "p" && unit.lv === 0) actions.push("recognize")
+    if (unit.stage === "c1") actions.push("approve-province", "approve-province-expert", "reject-city")
+    if (unit.stage === "p" && unit.lv === 0) actions.push("recognize", "reject-draft")
     if (unit.stage === "p" && unit.lv === 1 && !db().expertQueue.includes(unit.id)) actions.push("request-expert")
     if (unit.stage === "p" && unit.lv === 2) actions.push("verify")
     if (unit.stage === "p" && unit.lv === 3 && unit.type !== "事实结论") actions.push("request-share")
   }
-  if (role === "ex" && db().expertQueue.includes(unit.id)) actions.push("certify")
+  if (role === "ex" && db().expertQueue.includes(unit.id)) actions.push("certify", "reject-expert")
   if (role === "hq" && unit.stage === "s") actions.push("publish", "trial", "reject-share")
-  if (unit.lv >= 1 && (unit.stage === "p" || unit.stage === "g")) actions.push("cite")
+  if (unit.lv >= 1 && unit.stage !== "c0") actions.push("cite")
   return actions
 }
 
@@ -135,7 +158,7 @@ export function getOverviewApi(role: RoleCode) {
     libraries: seed.libraries as LibrarySummary[],
     unitCount: db().units.length,
     documentCount: db().documents.length,
-    todoCount: makeTodos(role).length,
+    todoCount: makeTodos(role).filter(item => item.actions.length).length,
     scope: own.city || own.lib || "专家认证"
   })
 }
@@ -149,7 +172,65 @@ export function getSampleFilesApi() {
 }
 
 export function getTaxonomyApi() {
-  return result(structuredClone(seed.taxonomy))
+  return result(structuredClone(db().taxonomy))
+}
+
+export function getDocumentTypeTemplatesApi() {
+  return result(structuredClone(db().typeTemplates))
+}
+
+export function manageTaxonomyApi(input: TaxonomyActionInput) {
+  const own = roleInfo[input.role]
+  const data = db()
+  const name = input.name.trim()
+  if (!name) throw new Error("请填写名称")
+  const unified = data.taxonomy[input.group || ""]
+  const extension = data.extensions.find(item => item.t === name)
+  if (["add-unified", "rename-unified", "merge-unified", "include-unified", "keep-provincial", "approve-type", "reject-type"].includes(input.action) && input.role !== "hq") throw new Error("仅总部可维护统一体系")
+  if (["add-unified", "rename-unified", "merge-unified"].includes(input.action) && !unified) throw new Error("请选择统一分类")
+  if (input.action === "add-unified") {
+    if (unified.includes(name)) throw new Error("该分类已存在")
+    if (input.group === "文档类型" && !input.templates?.length) throw new Error("请选择抽取模板")
+    unified.push(name)
+    if (input.group === "文档类型") data.typeTemplates[name] = input.templates!.slice()
+  } else if (input.action === "rename-unified" || input.action === "merge-unified") {
+    const target = input.target?.trim() || ""
+    if (!unified.includes(name) || !target || target === name) throw new Error("请选择有效目标")
+    if (input.action === "merge-unified" && !unified.includes(target)) throw new Error("请选择已有分类")
+    if (input.action === "rename-unified" && unified.includes(target)) throw new Error("新名称已存在")
+    data.taxonomy[input.group || ""] = unified.map(item => item === name ? target : item).filter((item, index, all) => all.indexOf(item) === index)
+    if (input.group === "文档类型" && data.typeTemplates[name]) {
+      data.typeTemplates[target] ||= data.typeTemplates[name]
+      delete data.typeTemplates[name]
+    }
+  } else if (input.action === "add-extension") {
+    if (input.role === "hq" || input.role === "ex") throw new Error("请选择省市身份")
+    if (data.extensions.some(item => item.t === name && item.prov === own.lib)) throw new Error("该标签已存在")
+    data.extensions.push({ t: name, parent: input.group || "气象气候", unit: own.city || own.lib, prov: own.lib, n: 0, st: own.city ? "待省确认" : "本省可用" })
+  } else if (input.action === "request-type") {
+    if (input.role === "hq" || input.role === "ex" || own.city) throw new Error("仅省级可申请")
+    if (data.typeRequests.some(item => item.name === name && !item.status)) throw new Error("该类型已申请")
+    data.typeRequests.push({ name, unit: own.lib, status: "" })
+  } else if (input.action === "approve-type" || input.action === "reject-type") {
+    const request = data.typeRequests.find(item => item.name === name && !item.status)
+    if (!request) throw new Error("申请不存在")
+    request.status = input.action === "approve-type" ? "已上线" : "已归入现有类型"
+    if (input.action === "approve-type" && !data.taxonomy["文档类型"].includes(name)) {
+      data.taxonomy["文档类型"].push(name)
+      data.typeTemplates[name] = input.templates?.length ? input.templates.slice() : ["研判案例", "事实结论"]
+    }
+  } else {
+    if (!extension) throw new Error("标签不存在")
+    if (input.action === "request-unified" && (own.city || extension.prov !== own.lib || extension.st !== "本省可用")) throw new Error("仅本省可用标签可申请")
+    if (input.action === "confirm-extension" && (own.city || extension.prov !== own.lib || extension.st !== "待省确认")) throw new Error("仅省级可确认")
+    if (input.action === "include-unified" && extension.st !== "申请纳入统一" && !(extension.st === "本省可用" && extension.n >= 20)) throw new Error("标签未达到纳入条件")
+    if (input.action === "keep-provincial" && extension.st !== "申请纳入统一") throw new Error("申请状态已变化")
+    extension.st = ({ "request-unified": "申请纳入统一", "confirm-extension": "本省可用", "include-unified": "已纳入统一", "keep-provincial": "本省可用" } as Record<string, string>)[input.action]
+    if (input.action === "include-unified" && !data.taxonomy["场景"].includes(name)) data.taxonomy["场景"].push(name)
+  }
+  if (["add-unified", "rename-unified", "merge-unified", "include-unified", "approve-type"].includes(input.action)) data.taxonomyVersions.unshift(`v2.${data.taxonomyVersions.length + 4} · ${today()} · ${input.group || "场景"} ${name} ${input.action === "rename-unified" ? `改名为 ${input.target}` : input.action === "merge-unified" ? `合并到 ${input.target}` : "更新"}`)
+  save()
+  return result(structuredClone(data.taxonomy))
 }
 
 export function getKnowledgeUnitsApi(filters: UnitFilters) {
@@ -174,7 +255,7 @@ export function getKnowledgeUnitApi(id: string, role: RoleCode) {
   return result(viewUnit(unit, role))
 }
 
-export function createKnowledgeUnitApi(input: { role: RoleCode, type: KnowledgeType, title: string, content: string, src: string, scope: string }) {
+export function createKnowledgeUnitApi(input: { role: RoleCode, type: KnowledgeType, title: string, content: string, src: string, scope: string, attachmentName?: string }) {
   if (input.role === "ex") throw new Error("专家贡献需总部授权")
   if (!input.title.trim() || !input.content.trim()) throw new Error("请填写标题和内容")
   const own = roleInfo[input.role]
@@ -182,57 +263,72 @@ export function createKnowledgeUnitApi(input: { role: RoleCode, type: KnowledgeT
     id: `N${Date.now()}`,
     type: input.type,
     title: input.title.trim(),
-    content: input.content.trim(),
+    content: input.content.trim() + (input.attachmentName ? `\n补充材料：${input.attachmentName}` : ""),
     src: input.src.trim() || "人工录入",
-    scope: input.scope.trim() || own.city || own.lib || "全网",
+    scope: `${own.city || (own.lib === "通用库" ? "全网" : own.lib)}${input.scope.trim() ? ` · ${input.scope.trim()}` : ""}`,
     until: "2028-12",
     by: own.name,
     lib: own.lib || "通用库",
     city: own.city,
-    lv: input.role === "hq" ? 1 : 0,
+    lv: 1,
     stage: own.city ? "c0" : own.lib === "通用库" ? "g" : "p",
     cites: 0,
     hit: "—",
     how: "人工录入",
-    use: "待调用",
-    log: [[today(), own.name, "录入", "人工新建"]]
+    use: ({ "事实结论": "智能问答 · 八步法 6 报告", "分析方法": "八步法 2 模型调度 · 动态图研判", "问答对": "智能问答 · 评测集", "研判案例": "八步法 5 会商相似案例" } as Partial<Record<KnowledgeType, string>>)[input.type],
+    log: [[today(), own.name, "人工录入", ""], [today(), own.city ? `${own.city}市公司` : own.lib === "通用库" ? "总部 知识运营组" : `${own.lib}省公司`, own.city ? "地市确认" : "本单位认可", ""]]
   }
   db().units.unshift(unit)
   save()
   return result(viewUnit(unit, input.role))
 }
 
-export function runKnowledgeActionApi(input: { id: string, role: RoleCode, action: UnitAction, reason?: string, shareScope?: string }) {
+export function runKnowledgeActionApi(input: { id: string, role: RoleCode, action: UnitAction, reason?: string, shareScope?: string, experts?: string[] }) {
   const unit = requireUnit(input.id)
   if (!actionsFor(unit, input.role).includes(input.action)) throw new Error("当前角色或状态不允许此操作")
   const own = roleInfo[input.role]
   if (["reject-city", "reject-share", "certify", "verify"].includes(input.action) && !input.reason?.trim()) throw new Error("请填写处理意见或验证结果")
   const label: Record<UnitAction, string> = {
-    "confirm-city": "地市确认", "submit-province": "提交省级", "approve-province": "省级审核通过", "reject-city": "退回地市",
-    "recognize": "省级认可", "request-expert": "提请专家认证", "certify": "专家认证", "verify": "后验验证",
+    "confirm-city": "地市确认", "revise-return": "修改后重新确认", "discard-city": "丢弃", "submit-province": "提交省级", "approve-province": "省级审核通过", "approve-province-expert": "省级审核通过并提请专家认证", "reject-city": "退回地市",
+    "recognize": "省级认可", "reject-draft": "退回修改", "request-expert": "提请专家认证", "certify": "专家认证", "reject-expert": "提修改意见", "verify": "后验验证",
     "request-share": "申请全网共享", "publish": "发布通用库", "trial": "通用库试用", "reject-share": "退回省级库", "cite": "引用", "request-access": "申请查看"
   }
   switch (input.action) {
-    case "confirm-city": unit.lv = 1; break
+    case "confirm-city": unit.lv = 1; unit.returnReason = ""; break
+    case "revise-return":
+      if (!input.reason?.trim()) throw new Error("修改内容不能为空")
+      unit.content = input.reason.trim(); unit.lv = 1; unit.returnReason = ""; break
+    case "discard-city": db().units = db().units.filter(item => item.id !== unit.id); break
     case "submit-province": unit.stage = "c1"; break
     case "approve-province": unit.stage = "p"; unit.lv = Math.max(unit.lv, 1) as KnowledgeUnit["lv"]; break
-    case "reject-city": unit.stage = "c0"; unit.lv = 0; break
+    case "approve-province-expert": unit.stage = "p"; unit.lv = Math.max(unit.lv, 1) as KnowledgeUnit["lv"]; db().expertQueue.push(unit.id); break
+    case "reject-city": unit.stage = "c0"; unit.returnReason = input.reason?.trim(); break
     case "recognize": unit.lv = 1; break
+    case "reject-draft": db().units = db().units.filter(item => item.id !== unit.id); break
     case "request-expert": db().expertQueue.push(unit.id); break
     case "certify": unit.lv = 2; db().expertQueue = db().expertQueue.filter(id => id !== unit.id); break
+    case "reject-expert": db().expertQueue = db().expertQueue.filter(id => id !== unit.id); break
     case "verify": unit.lv = 3; unit.hit = input.reason!.trim(); break
     case "request-share":
       if (!input.shareScope) throw new Error("请选择共享范围")
       unit.stage = "s"; unit.shareScope = input.shareScope; break
     case "publish":
-    case "trial": unit.origin = unit.lib; unit.lib = "通用库"; unit.stage = "g"; unit.trial = input.action === "trial"; break
+    case "trial": {
+      const origin = unit.lib
+      unit.origin = origin
+      unit.lib = "通用库"
+      unit.stage = "g"
+      unit.trial = input.action === "trial"
+      unit.scope = input.action === "trial" ? `试用：吉林、黑龙江（源自${origin}）` : `${input.shareScope || unit.shareScope || "全网"}（源自${origin}）`
+      break
+    }
     case "reject-share": unit.stage = "p"; break
     case "cite": unit.cites += 1; break
     case "request-access":
       db().access[accessKey(input.role, unit.id)] = { status: "pending", from: own.lib, lib: unit.lib, unitId: unit.id }
       break
   }
-  unit.log.push([today(), own.name, label[input.action], input.reason || input.shareScope || ""])
+  if (input.action !== "discard-city" && input.action !== "reject-draft") unit.log.push([today(), own.name, label[input.action], input.experts?.length ? `发送给 ${input.experts.join("、")} 专家认证` : input.reason || input.shareScope || ""])
   save()
   return result(viewUnit(unit, input.role))
 }
@@ -245,10 +341,13 @@ export function getDocumentsApi(filters: DocumentFilters) {
     if (filters.lib === "other" && (doc.lib === "通用库" || doc.lib === own.lib)) return false
     return (!filters.type || filters.type === "all" || doc.type === filters.type)
       && (!filters.source || filters.source === "all" || doc.source === filters.source)
-      && (!filters.keyword || doc.name.includes(filters.keyword.trim()))
+      && (!filters.keyword || [doc.name, doc.type, doc.lib, doc.scene, doc.by, doc.status, doc.source, doc.uploadedAt || ""].join(" ").toLowerCase().includes(filters.keyword.trim().toLowerCase()))
   }).map((doc) => {
-    const isLocked = filters.role !== "hq" && filters.role !== "ex" && doc.lib !== "通用库" && doc.lib !== own.lib
-    return { ...structuredClone(doc), candidates: isLocked ? [] : structuredClone(doc.candidates), locked: isLocked, canExtract: !isLocked && doc.lib === own.lib }
+    const accessStatus = db().documentAccess[accessKey(filters.role, doc.id)] || "none"
+    const isLocked = filters.role !== "hq" && filters.role !== "ex" && doc.lib !== "通用库" && doc.lib !== own.lib && accessStatus !== "granted"
+    const templates = seed.candidateTemplates as Record<string, Omit<Candidate, "id" | "status">[]>
+    const preview = doc.status === "已抽取" && !doc.candidates.length ? (templates[doc.type] || []).slice(0, 3).map((item, index) => ({ ...item, id: `${doc.id}-preview-${index}`, status: "confirmed" as const })) : doc.candidates
+    return { ...structuredClone(doc), candidates: isLocked ? [] : structuredClone(preview), locked: isLocked, canExtract: doc.lib === own.lib, accessStatus }
   })
   return result(docs)
 }
@@ -260,13 +359,27 @@ export function getDocumentApi(id: string, role: RoleCode) {
   return result(structuredClone(doc))
 }
 
+export function requestDocumentAccessApi(id: string, role: RoleCode) {
+  const doc = requireDocument(id)
+  if (doc.lib === roleInfo[role].lib || doc.lib === "通用库") throw new Error("该文档无需授权")
+  db().documentAccess[accessKey(role, id)] = "pending"
+  save()
+  window.setTimeout(() => {
+    if (db().documentAccess[accessKey(role, id)] === "pending") {
+      db().documentAccess[accessKey(role, id)] = "granted"
+      save()
+    }
+  }, 2500)
+  return result("已申请授权")
+}
+
 export function uploadDocumentApi(input: UploadDocumentInput) {
   const own = roleInfo[input.role]
   if (input.role === "ex") throw new Error("专家贡献需总部授权")
   if (!input.name.trim() || !input.type || !input.tags.length) throw new Error("请选择文件、类型和标签")
   const doc: KnowledgeDocument = {
     id: `D${Date.now()}`, name: input.name.trim(), size: input.size || "—", type: input.type,
-    lib: own.lib, scene: input.scene || input.tags[0], by: `${own.name} · ${today()}`,
+    lib: own.lib, scene: input.scene || input.tags[0], by: own.name, uploadedAt: today(),
     extractedCount: 0, status: "待抽取", source: "本库上传", tags: input.tags, candidates: []
   }
   db().documents.unshift(doc)
@@ -275,7 +388,7 @@ export function uploadDocumentApi(input: UploadDocumentInput) {
 }
 
 export function syncPublishedDocumentsApi(role: RoleCode) {
-  if (role !== "hq" && role !== "fj" && role !== "md") throw new Error("当前角色不能同步成果")
+  if (role === "ex") throw new Error("当前角色不能同步成果")
   if (db().syncDone) return result(0)
   const lib = roleInfo[role].lib
   const code = lib === "福建" ? "FJ" : lib === "蒙东" ? "MD" : "HQ"
@@ -287,7 +400,7 @@ export function syncPublishedDocumentsApi(role: RoleCode) {
   ]
   entries.forEach(([name, type, scene, size, number], index) => db().documents.unshift({
     id: `CG-${code}-${index}`, name, type, lib, scene, size,
-    by: `成果库同步 · CG-${code}-2026-${number}`, extractedCount: 0,
+    by: `成果库同步 · CG-${code}-2026-${number}`, uploadedAt: "2026-11-28", extractedCount: 0,
     status: "待抽取", source: "经验成果库", tags: [scene], candidates: []
   }))
   db().syncDone = true
@@ -299,8 +412,11 @@ export function startExtractionApi(id: string, role: RoleCode, selectedTypes?: K
   const doc = requireDocument(id)
   if (doc.lib !== roleInfo[role].lib) throw new Error("无权抽取该文档")
   const templates = seed.candidateTemplates as Record<string, Omit<Candidate, "id" | "status">[]>
-  const defaults = templates[doc.type] || templates["专题报告"]
-  const candidates = selectedTypes?.length ? defaults.filter(item => selectedTypes.includes(item.type)) : defaults
+  const defaults = templates[doc.type]
+  const configuredTypes = selectedTypes?.length ? selectedTypes : db().typeTemplates[doc.type]
+  const candidates = selectedTypes?.length || !defaults
+    ? Object.values(templates).flat().filter((item, index, all) => configuredTypes?.includes(item.type) && all.findIndex(candidate => candidate.type === item.type && candidate.title === item.title) === index)
+    : defaults
   if (!candidates.length) throw new Error("所选模板没有可抽取的知识类型")
   doc.candidates = candidates.map((item, index) => ({ ...item, id: `${doc.id}-C${index + 1}`, status: "pending" }))
   doc.status = "待逐条校核"
@@ -308,11 +424,17 @@ export function startExtractionApi(id: string, role: RoleCode, selectedTypes?: K
   return result(structuredClone(doc))
 }
 
-export function reviewCandidateApi(input: { documentId: string, candidateId: string, role: RoleCode, action: "confirm" | "discard", content?: string, reason?: string }) {
+export function reviewCandidateApi(input: { documentId: string, candidateId: string, role: RoleCode, action: "confirm" | "discard" | "undo", content?: string, reason?: string }) {
   const doc = requireDocument(input.documentId)
   if (doc.lib !== roleInfo[input.role].lib) throw new Error("无权校核该文档")
   const candidate = doc.candidates.find(item => item.id === input.candidateId)
-  if (!candidate || candidate.status !== "pending") throw new Error("候选知识已处理")
+  if (!candidate || (input.action === "undo" ? candidate.status === "pending" : candidate.status !== "pending")) throw new Error("候选知识当前状态不可处理")
+  if (input.action === "undo") {
+    candidate.status = "pending"
+    candidate.discardReason = undefined
+    save()
+    return result(structuredClone(doc))
+  }
   if (input.action === "discard" && !input.reason?.trim()) throw new Error("丢弃候选知识时请填写原因")
   if (input.action === "confirm" && input.content !== undefined) candidate.content = input.content
   candidate.status = input.action === "confirm" ? "confirmed" : "discarded"
@@ -352,14 +474,19 @@ export function askQuestionApi(question: string, role: RoleCode) {
   if (!key) return result<QaResult>({ kind: "none", question: text, references: [] })
   const answer = (seed.answers as unknown as Record<string, QaAnswer>)[key]
   const matchedId = ({ a2: "Q1", a3: "Q2", a4: "Q3" } as Record<string, string>)[key]
+  if (key === "a4" && !db().units.some(item => item.id === "Q3SIM76")) {
+    db().units.push({ ...structuredClone(requireUnit("Q3")), id: "Q3SIM76", title: "赤峰农排用电提前开机是什么原因？", content: "标准回答：赤峰 4 月降水偏少、墒情低于 55% 的天数比常年多约 5 天，机井提前开机；赤峰复盘显示干旱年份灌溉持续约 9 天，高于规则默认 7 天。\n所用：农排开机规则、墒情站数据、赤峰 5 月复盘", cites: 1 })
+    save()
+  }
   return result<QaResult>({
     kind: matchedId ? "similar" : "generated", question: text, answer,
     matchedUnit: matchedId ? viewUnit(requireUnit(matchedId), role) : undefined,
+    matchedUnits: matchedId ? [viewUnit(requireUnit(matchedId), role), ...(key === "a4" ? [viewUnit(requireUnit("Q3SIM76"), role)] : [])] : undefined,
     references: answer.refs.map(id => viewUnit(requireUnit(id), role))
   })
 }
 
-export function runQaActionApi(input: { role: RoleCode, question: string, action: "adopt" | "revise" | "confirm" | "good" | "bad" | "evaluate" | "delegate", unitId?: string, content?: string, referenceIds?: string[], assignee?: RoleCode }) {
+export function runQaActionApi(input: { role: RoleCode, question: string, action: "adopt" | "revise" | "confirm" | "good" | "bad" | "evaluate" | "delegate", unitId?: string, content?: string, referenceIds?: string[], assignee?: RoleCode, assignees?: RoleCode[], assigneeNames?: string[], recipients?: { name: string, role: RoleCode }[] }) {
   const own = roleInfo[input.role]
   if (input.action === "adopt" || input.action === "revise") {
     const unit = requireUnit(input.unitId || "")
@@ -393,8 +520,9 @@ export function runQaActionApi(input: { role: RoleCode, question: string, action
       db().evaluationCount += 1
     }
   } else if (input.action === "delegate") {
-    if (!input.assignee) throw new Error("请选择补充人")
-    db().supplements.push({ id: `SUP-${Date.now()}`, question: input.question, from: input.role, assignee: input.assignee })
+    const targets = input.recipients?.length ? input.recipients : (input.assignees?.length ? input.assignees : input.assignee ? [input.assignee] : []).map(role => ({ name: role === "ex" ? input.assigneeNames?.join("、") || "王教授" : roleInfo[role].name, role }))
+    if (!targets.length) throw new Error("请选择补充人")
+    targets.forEach((recipient, index) => db().supplements.push({ id: `SUP-${Date.now()}-${index}`, question: input.question, from: input.role, assignee: recipient.role, assigneeName: recipient.name, note: input.content?.trim() }))
   }
   save()
   return result({ evaluationCount: db().evaluationCount })
@@ -403,28 +531,91 @@ export function runQaActionApi(input: { role: RoleCode, question: string, action
 function makeTodos(role: RoleCode): TodoItem[] {
   const own = roleInfo[role]
   const unitTasks: TodoItem[] = db().units.filter(unit => visible(unit, role)).flatMap(unit => {
-    const actions = actionsFor(unit, role).filter(action => !["cite", "request-share", "request-access", "verify"].includes(action))
-    return actions.length ? [{ id: `unit-${unit.id}`, title: unit.title, category: "知识审核", sourceId: unit.id, actions, status: unit.stage, owner: unit.by }] : []
+    const actions = actionsFor(unit, role).filter(action => !["cite", "request-share", "request-access", "verify", "request-expert"].includes(action))
+    return actions.length ? [{
+      id: `unit-${unit.id}`, title: unit.title, category: unit.stage === "s" ? "共享申请" : "知识审核",
+      sourceId: unit.id, actions, status: unit.stage, owner: unit.by, content: unit.content,
+      note: unit.stage === "s" ? `申请范围：${unit.shareScope || "同类省份"} · 质量：${unit.lv} · 被引用 ${unit.cites} 次` : `出处：${unit.src} · 贡献：${unit.by}`,
+      checks: unit.stage === "s" ? ["去重：通用库无相同知识", "口径：与总部规范一致", `后验：${unit.hit}`, `适用范围：${unit.shareScope || "同类省份"}，需标注`] : undefined
+    }] : []
   })
   const accessTasks: TodoItem[] = Object.entries(db().access).filter(([, request]) => request.status === "pending" && request.lib === own.lib && !own.city).map(([key, request]) => ({
     id: `access-${key}`, title: `${request.from}申请查看「${requireUnit(request.unitId).title}」`, category: "授权申请",
     sourceId: key, actions: ["grant-access", "deny-access"], status: "待处理", owner: request.from
   }))
-  const supplementTasks: TodoItem[] = db().supplements.filter(item => item.assignee === role).map(item => ({
-    id: item.id, title: `补充回答：${item.question}`, category: "问答补充", sourceId: item.id,
-    actions: ["complete-supplement"], status: "待补充", owner: roleInfo[item.from].name
+  const supplementTasks: TodoItem[] = db().supplements.filter(item => item.content ? item.from === role : item.assignee === role).map(item => ({
+    id: item.id, title: `${item.content ? "确认补充" : "补充回答"}：${item.question}${item.assigneeName ? `（${item.assigneeName}）` : ""}`, category: "问答补充", sourceId: item.id,
+    actions: item.content ? ["confirm-supplement"] : ["complete-supplement"], status: item.content ? "待提问人确认" : "待补充", owner: roleInfo[item.from].name, content: item.content, note: item.note
   }))
-  return [...unitTasks, ...accessTasks, ...supplementTasks]
+  const tagTasks: TodoItem[] = own.city || role === "hq" || role === "ex" ? [] : db().extensions.filter(item => item.prov === own.lib && item.st === "待省确认").map(item => ({
+    id: `tag-${item.t}`, title: `${item.unit}市新建标签「${item.t}」（挂在 ${item.parent}）`, category: "标签", sourceId: item.t,
+    actions: ["confirm-tag", "merge-tag"], status: "待省确认", owner: item.unit
+  }))
+  const headquartersTasks: TodoItem[] = role === "hq" ? [
+    ...db().extensions.filter(item => item.st === "申请纳入统一").map(item => ({
+      id: `unified-${item.t}`, title: `${item.unit}申请将「${item.t}」纳入统一体系（挂在 ${item.parent}）`, category: "标签",
+      sourceId: item.t, actions: ["approve-tag", "keep-tag"] as ("approve-tag" | "keep-tag")[], status: "待审核", owner: item.unit,
+      content: `已使用 ${item.n} 次；另有省份使用相近标签。`
+    })),
+    ...db().typeRequests.filter(item => !item.status).map(item => ({
+      id: `type-${item.name}`, title: `${item.unit}申请新增文档类型「${item.name}」`, category: "文档类型",
+      sourceId: item.name, actions: ["approve-type", "reject-type"] as ("approve-type" | "reject-type")[], status: "待审核", owner: item.unit,
+      content: "新增类型需要配套抽取模板（抽什么、抽成哪类知识单元）。"
+    }))
+  ] : []
+  const expertMention = db().expertMention
+  const mentionTasks: TodoItem[] = role === "ex" ? [{
+    id: "expert-mention", sourceId: "expert-mention", category: "被 @",
+    title: "福建 @ 你：关税从 10% 加到 25%，纺织用电弹性区间？",
+    content: "专题报告抽取值：约 −0.7（区间 −0.9 ~ −0.5），置信度 78%。请给出你的判断区间。",
+    note: "回填去向：福建会商室（八步法 5.2 因素区间）+ 关税传导模板 D-TARIFF 修订草稿",
+    actions: expertMention.reply || expertMention.transfer ? [] : ["transfer-expert", "submit-reply"],
+    status: expertMention.reply ? `✓ 已回复：${expertMention.reply}` : expertMention.transfer ? `✓ 已转交给 ${expertMention.transfer.join("、")}` : "待回复",
+    owner: "福建"
+  }] : []
+  return [...unitTasks, ...accessTasks, ...supplementTasks, ...tagTasks, ...headquartersTasks, ...mentionTasks]
+}
+
+export function handleExpertMentionApi(input: { role: RoleCode, reply?: string, transfer?: string[] }) {
+  if (input.role !== "ex") throw new Error("仅被邀请的专家可处理")
+  if (db().expertMention.reply || db().expertMention.transfer) throw new Error("该任务已处理")
+  if (input.transfer?.length) db().expertMention.transfer = input.transfer
+  else if (input.reply?.trim()) db().expertMention.reply = input.reply.trim()
+  else throw new Error("请先填写回复内容或选择转交专家")
+  save()
+  return result(db().expertMention)
+}
+
+export function resolveTagApi(input: { role: RoleCode, name: string, action: "confirm" | "merge", target?: string }) {
+  const own = roleInfo[input.role]
+  const tag = db().extensions.find(item => item.t === input.name && item.prov === own.lib && item.st === "待省确认")
+  if (!tag || own.city) throw new Error("无权处理该标签")
+  if (input.action === "merge") {
+    const target = db().extensions.find(item => item.t === input.target && item.prov === own.lib && item.st === "本省可用")
+    if (!target) throw new Error("请选择已有的本省标签")
+    tag.st = "已合并"
+    target.n += tag.n
+  } else tag.st = "本省可用"
+  save()
+  return result(tag.st)
 }
 
 export async function completeSupplementApi(input: { id: string, role: RoleCode, content: string }) {
   const item = db().supplements.find(task => task.id === input.id && task.assignee === input.role)
   if (!item) throw new Error("无权处理该补充任务")
   if (!input.content.trim()) throw new Error("请填写补充回答")
+  item.content = input.content.trim()
+  save()
+  return result("已提交提问人确认")
+}
+
+export async function confirmSupplementApi(input: { id: string, role: RoleCode, content: string }) {
+  const item = db().supplements.find(task => task.id === input.id && task.from === input.role && task.content)
+  if (!item) throw new Error("无权确认该补充回答")
   await runQaActionApi({ role: input.role, question: item.question, action: "confirm", content: `标准回答：${input.content.trim()}` })
   db().supplements = db().supplements.filter(task => task.id !== input.id)
   save()
-  return result("已补充并入库")
+  return result("已确认入库")
 }
 
 export function getTodosApi(role: RoleCode) {
@@ -465,8 +656,10 @@ export function getOperationsApi(role: RoleCode) {
       { name: "王教授（专家）", unit: "柔性专家", count: "认证 46", cites: 270, hit: "87%" }
     ],
     tasks: tasks.map(task => ({ ...task, done: db().operationResults[task.id] || (role === "hq" ? "" : "总部运营组负责") })),
-    taxonomy: structuredClone(seed.taxonomy),
-    extensions: structuredClone(seed.extensions)
+    taxonomy: structuredClone(db().taxonomy),
+    extensions: structuredClone(db().extensions),
+    taxonomyVersions: structuredClone(db().taxonomyVersions),
+    typeRequests: structuredClone(db().typeRequests)
   }
   return result(data)
 }
