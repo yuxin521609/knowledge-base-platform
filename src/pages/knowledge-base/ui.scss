@@ -1,0 +1,91 @@
+.knowledge-base-page {
+  .kb-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+
+  .kb-toolbar-title {
+    font-size: 17px;
+    font-weight: 600;
+    margin-right: auto;
+  }
+
+  .kb-muted {
+    color: var(--el-text-color-secondary);
+    font-size: 13px;
+    line-height: 1.65;
+  }
+
+  .kb-list {
+    display: grid;
+    gap: 14px;
+  }
+
+  .kb-card {
+    padding: 18px;
+    border: 1px solid var(--el-border-color-light);
+    border-radius: 10px;
+    background: var(--el-bg-color);
+  }
+
+  .kb-card h3 {
+    margin: 0;
+    font-size: 16px;
+  }
+
+  .kb-card-head,
+  .kb-actions,
+  .kb-tags {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .kb-card-head {
+    margin-bottom: 12px;
+  }
+
+  .kb-card-head h3 {
+    flex: 1;
+  }
+
+  .kb-actions {
+    margin-top: 14px;
+  }
+
+  .kb-pre {
+    white-space: pre-line;
+    line-height: 1.75;
+    margin: 12px 0;
+  }
+
+  .kb-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+
+  .kb-metric {
+    padding: 16px;
+    border: 1px solid var(--el-border-color-light);
+    border-radius: 8px;
+  }
+
+  .kb-metric strong {
+    display: block;
+    font-size: 24px;
+    margin: 8px 0;
+  }
+
+  .kb-filter {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+}
