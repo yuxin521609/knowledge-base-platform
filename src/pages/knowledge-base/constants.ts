@@ -1,7 +1,14 @@
-import type { QualityLevel, UnitAction, UnitStage } from "./types"
+import type { QualityLevel, UnitAction, UnitFilterOptions, UnitStage } from "./types"
 
 export const knowledgeTypes = ["事实结论", "因素机理", "分析方法", "问答对", "研判案例"] as const
 export const qualityLabels = ["草稿", "本单位认可", "专家认证", "后验验证"] as const
+
+export const unitFilterOptions: UnitFilterOptions = {
+  unitType: [{ code: "all", label: "全部" }, ...knowledgeTypes.map((label, index) => ({ code: ["fact", "mechanism", "method", "qa", "case"][index], label }))],
+  libraryScope: [{ code: "all", label: "全部" }, { code: "pub", label: "通用库" }, { code: "mine", label: "本省库" }, { code: "other", label: "他省库" }],
+  qualityLevel: [{ code: "all", label: "全部" }, ...qualityLabels.map((label, index) => ({ code: String(index), label }))],
+  unitSource: [{ code: "all", label: "全部" }, { code: "extracted", label: "文档抽取" }, { code: "manual", label: "人工录入" }, { code: "workflow", label: "流程沉淀" }]
+}
 
 export const actionLabels: Record<UnitAction, string> = {
   "confirm-city": "地市确认",

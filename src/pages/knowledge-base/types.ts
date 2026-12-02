@@ -1,5 +1,6 @@
 export type RoleCode = "fj" | "qz" | "md" | "cf" | "hq" | "ex"
 export type KnowledgeType = "事实结论" | "因素机理" | "分析方法" | "问答对" | "研判案例"
+export type UnitTypeCode = "fact" | "mechanism" | "method" | "qa" | "case"
 // c0/c1：地市确认与省级审核；p：省级库；s：共享审核；g：通用库。
 export type UnitStage = "c0" | "c1" | "p" | "s" | "g"
 // 等级依次为草稿、单位认可、专家认证、后验验证。
@@ -52,10 +53,17 @@ export interface UnitFilters {
   pageSize?: number
 }
 
+export interface UnitFilterOptions {
+  unitType: { code: string, label: string }[]
+  libraryScope: { code: string, label: string }[]
+  qualityLevel: { code: string, label: string }[]
+  unitSource: { code: string, label: string }[]
+}
+
 export interface UnitPage {
   items: UnitView[]
   total: number
-  counts: Partial<Record<KnowledgeType, number>>
+  counts: Partial<Record<UnitTypeCode, number>>
   page: number
   pageSize: number
   hasMore: boolean

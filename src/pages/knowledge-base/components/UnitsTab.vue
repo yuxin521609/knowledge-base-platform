@@ -1,19 +1,19 @@
 <script lang="ts" setup>
-import type { KnowledgeType, RoleCode, UnitAction, UnitView } from "../types"
+import type { RoleCode, UnitAction, UnitTypeCode, UnitView } from "../types"
 import { useRouter } from "vue-router"
-import { getKnowledgeUnit, getKnowledgeUnits, runKnowledgeAction } from "../api"
-import { actionLabels, knowledgeTypes, qualityLabel, qualityLabels } from "../constants"
+import { getKnowledgeUnit, getKnowledgeUnits, getUnitFilterOptions, runKnowledgeAction } from "../api"
+import { actionLabels, qualityLabel, qualityLabels, unitFilterOptions } from "../constants"
 
 const props = defineProps<{ role: RoleCode, selectedId?: string }>()
 const emit = defineEmits<{ changed: [], openTodos: [] }>()
 const router = useRouter()
 
-const typeDescriptions: Partial<Record<KnowledgeType, string>> = {
-  "事实结论": "月报统计结论 + 基层跟踪信息",
-  "因素机理": "因素怎么影响对象，可计算、可调用",
-  "分析方法": "怎么分析、选哪个模型",
-  "问答对": "提问—确认—补充沉淀的标准回答",
-  "研判案例": "历史异动复盘：会商类比、规则检验样本"
+const typeDescriptions: Record<UnitTypeCode, string> = {
+  fact: "月报统计结论 + 基层跟踪信息",
+  mechanism: "因素怎么影响对象，可计算、可调用",
+  method: "怎么分析、选哪个模型",
+  qa: "提问—确认—补充沉淀的标准回答",
+  case: "历史异动复盘：会商类比、规则检验样本"
 }
 
 const loading = ref(false)
@@ -21,9 +21,10 @@ const loadingMore = ref(false)
 const pageRoot = ref<HTMLElement>()
 const units = ref<UnitView[]>([])
 const total = ref(0)
-const counts = ref<Partial<Record<KnowledgeType, number>>>({})
+const counts = ref<Partial<Record<UnitTypeCode, number>>>({})
 const currentPage = ref(1)
 const hasMore = ref(false)
+const filterOptions = ref(unitFilterOptions)
 const type = ref("all")
 const lib = ref<"all" | "pub" | "mine" | "other">("all")
 const level = ref("all")
@@ -43,18 +44,16 @@ const desensitized = ref(true)
 const keepLocal = ref(true)
 // 知识列表每次从接口获取 10 条，滚动到底部再请求下一批。
 const pageSize = 10
-const countOf = (name: string) => name === "all" ? Object.values(counts.value).reduce((sum, count) => sum + (count || 0), 0) : counts.value[name as KnowledgeType] || 0
+const countOf = (code: string) => code === "all" ? Object.values(counts.value).reduce((sum, count) => sum + (count || 0), 0) : counts.value[code as UnitTypeCode] || 0
 // 审核类动作在卡片审核区展示，其余可执行动作在操作区展示。
 const reviewActions: UnitAction[] = ["approve-province", "approve-province-expert", "reject-city", "certify", "reject-expert", "accept-expert", "return-expert", "publish", "trial", "reject-share"]
 const cardActions = (unit: UnitView) => unit.actions.filter(action => !reviewActions.includes(action) && !["request-access", "discard-city", "reject-draft", "verify", "revise-return"].includes(action))
 const hasReview = (unit: UnitView) => unit.actions.some(action => reviewActions.includes(action))
 const ownLibrary = computed(() => ({ fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" })[props.role])
-const libraryOptions = computed<{ value: typeof lib.value, label: string }[]>(() => [
-  { value: "all", label: "全部" }, { value: "pub", label: "通用库" },
-  ...(props.role === "hq" || props.role === "ex" ? [] : [{ value: "mine" as const, label: "本省库" }]),
-  { value: "other", label: "他省库" }
-])
-const sourceOptions = [["all", "全部"], ["文档抽取", "文档抽取"], ["人工录入", "人工录入"], ["流程沉淀", "流程沉淀"]]
+const libraryOptions = computed(() => filterOptions.value.libraryScope
+  .filter(option => option.code !== "mine" || (props.role !== "hq" && props.role !== "ex"))
+  .map(option => ({ value: option.code as typeof lib.value, label: option.label })))
+getUnitFilterOptions().then(({ data }) => { filterOptions.value = data }).catch(error => ElMessage.error((error as Error).message))
 let scrollHost: HTMLElement | null = null
 let requestId = 0
 
@@ -272,16 +271,16 @@ onBeforeUnmount(() => scrollHost?.removeEventListener("scroll", loadMoreOnScroll
     </div>
 
     <div class="kb-grid">
-      <button v-for="name in ['all', ...knowledgeTypes]" :key="name" class="type-card" :class="{ selected: type === name }" @click="type = name">
-        <span class="type-card-head"><span class="type-card-name" :data-type="name">{{ name === "all" ? "全部" : name }}</span></span><strong>{{ countOf(name) }}</strong>
-        <small>{{ name === "all" ? "五类知识单元" : typeDescriptions[name as KnowledgeType] }}</small>
+      <button v-for="option in filterOptions.unitType" :key="option.code" class="type-card" :class="{ selected: type === option.code }" @click="type = option.code">
+        <span class="type-card-head"><span class="type-card-name" :data-type="option.code === 'all' ? 'all' : option.label">{{ option.label }}</span></span><strong>{{ countOf(option.code) }}</strong>
+        <small>{{ option.code === "all" ? "五类知识单元" : typeDescriptions[option.code as UnitTypeCode] }}</small>
       </button>
     </div>
 
     <div class="kb-filter unit-filter">
       <span class="filter-label">库房</span><button v-for="option in libraryOptions" :key="option.value" type="button" class="filter-chip" :class="{ active: lib === option.value }" @click="lib = option.value">{{ option.label }}</button>
-      <span class="filter-label">质量</span><button type="button" class="filter-chip" :class="{ active: level === 'all' }" @click="level = 'all'">全部</button><button v-for="(label, index) in qualityLabels" :key="label" type="button" class="filter-chip" :class="{ active: level === String(index) }" @click="level = String(index)">{{ label }}</button>
-      <span class="filter-label">来源</span><button v-for="option in sourceOptions" :key="option[0]" type="button" class="filter-chip" :class="{ active: source === option[0] }" @click="source = option[0]">{{ option[1] }}</button>
+      <span class="filter-label">质量</span><button v-for="option in filterOptions.qualityLevel" :key="option.code" type="button" class="filter-chip" :class="{ active: level === option.code }" @click="level = option.code">{{ option.label }}</button>
+      <span class="filter-label">来源</span><button v-for="option in filterOptions.unitSource" :key="option.code" type="button" class="filter-chip" :class="{ active: source === option.code }" @click="source = option.code">{{ option.label }}</button>
       <el-input v-model="keyword" class="unit-search" clearable placeholder="搜索" />
     </div>
 
