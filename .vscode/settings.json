@@ -2,6 +2,14 @@
   // Use workspace TypeScript version
   "typescript.tsdk": "node_modules/typescript/lib",
 
+  // 构建产物与依赖由命令生成，避免占用项目文件树。
+  "files.exclude": {
+    "**/dist": true,
+    "**/dist-embed": true,
+    "**/dist-micro": true,
+    "**/node_modules": true
+  },
+
   // Show inlay hints for destructured props
   "vue.inlayHints.destructuredProps": true,
 
