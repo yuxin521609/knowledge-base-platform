@@ -9,6 +9,7 @@ const emit = defineEmits<{ changed: [] }>()
 const question = ref("")
 const samples = ref<string[]>([])
 const answer = ref<QaResult>()
+// 问答结果分为相似答案、生成回答和无匹配，后续操作依类型展示。
 const busy = ref(false)
 const done = ref("")
 const notice = ref("")
@@ -55,6 +56,7 @@ getSampleQuestions().then(({ data }) => {
 })
 
 async function ask(text = question.value) {
+  // 每次提问重置上一次的编辑、追问和分派状态，再加载新的匹配结果。
   question.value = text
   busy.value = true
   done.value = ""
@@ -91,6 +93,7 @@ function resetQuestion() {
 }
 
 async function act(action: QaActionInput["action"], content?: string, unitId?: string, index = -1) {
+  // 采用、修订、确认、反馈与分派共用问答动作接口；有数据变更时通知父页。
   if (!answer.value) return
   try {
     await runQaAction({
@@ -131,6 +134,7 @@ function toggleExpert(name: string) {
 }
 
 function confirmExpertSelection() {
+  // 将专家组展开为专家姓名，与单选专家去重后加入补充人名单。
   if (!pickedExpertNames.value.length) { ElMessage.warning("请至少选择一位专家或勾选一个专家组"); return }
   const names = pickedExpertNames.value.map(name => {
     const expert = experts.find(item => item.name === name)
@@ -141,6 +145,7 @@ function confirmExpertSelection() {
 }
 
 function askFollow() {
+  // 原型中的特定相似问答提供本地追问示例，不会发起新的问答请求。
   if (!followQuestion.value.trim() || answer.value?.matchedUnit?.id !== "Q2") return
   const base = follows.value.at(-1)?.content || answer.value.matchedUnit.content
   const addition = /3\s*月|三月/.test(followQuestion.value) ? "今年 3 月福建空调负荷占比约 34%，气温每升高 1℃ 居民用电 +4.2%。" : "可结合本地气温弹性细化，福建每升高 1℃ 居民用电 +4.2%。"
@@ -156,6 +161,7 @@ async function actFollow(action: "adopt" | "revise", index: number) {
 }
 
 function rejectSimilar() {
+  // 用户判定相似答案不适用后，切换到带引用的候选生成回答。
   if (!answer.value) return
   answer.value = { ...answer.value, kind: "generated", matchedUnit: undefined }
   selectedPoints.value = answer.value.answer?.points.map((_, index) => index) || []
@@ -165,6 +171,7 @@ function rejectSimilar() {
 </script>
 
 <template>
+  <!-- 提问、答案校核、专家补充和追问按回答类型逐步显示。 -->
   <div class="qa-page">
     <section class="kb-card qa-query">
       <div class="qa-query-row">

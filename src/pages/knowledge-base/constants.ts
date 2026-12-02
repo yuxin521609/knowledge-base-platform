@@ -25,10 +25,12 @@ export const actionLabels: Record<UnitAction, string> = {
   "request-access": "申请查看"
 }
 
+/** 将内部流程状态转换为页面展示文案。 */
 export function stageLabel(stage: UnitStage) {
   return ({ c0: "地市待确认", c1: "省级审核中", p: "省级库", s: "总部审核中", g: "通用库" })[stage]
 }
 
+/** 将质量等级转换为页面展示文案。 */
 export function qualityLabel(level: QualityLevel) {
   return qualityLabels[level]
 }

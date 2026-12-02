@@ -34,6 +34,7 @@ const provinces = ["北京", "天津", "河北", "山西", "辽宁", "吉林", "
 const mergeTargets = ref<string[]>([])
 const mergeTarget = ref("")
 
+// 待办由知识审核、授权、问答补充、标签和总部申请等业务汇总。
 const todoLabels: Record<string, string> = {
   "confirm-city": "确认", "revise-return": "去修改", "approve-province": "通过，入省级库", "approve-province-expert": "通过并提请专家认证",
   recognize: "认可", certify: "认证通过", publish: "通过，发布到通用库",
@@ -49,6 +50,7 @@ async function refresh() {
 }
 
 async function handle(todo: TodoItem, action: string) {
+  // 按待办动作分派到对应业务接口；需要补充信息的动作先打开选择或输入界面。
   if (action === "revise-return") { emit("openUnit", todo.sourceId); return }
   if (action === "transfer-expert" || action === "approve-province-expert" || action === "request-expert") {
     activeTodo.value = todo; expertPurpose.value = action === "transfer-expert" ? "transfer" : "certify"
@@ -105,6 +107,7 @@ async function handle(todo: TodoItem, action: string) {
 }
 
 function openScope(todo: TodoItem) {
+  // 共享范围从待办侧打开时，保留当前待办，供确认后提交发布动作。
   activeTodo.value = todo
   scopeMode.value = "指定省份"
   chosenProvinces.value = []
@@ -112,6 +115,7 @@ function openScope(todo: TodoItem) {
 }
 
 async function confirmExpert() {
+  // 专家转交与知识提请认证共用选择界面，但提交到各自的业务接口。
   if (!activeTodo.value || !selectedExpertNames.value.length) { ElMessage.warning("请选择专家"); return }
   try {
     if (expertPurpose.value === "transfer") await handleExpertMention({ role: props.role, transfer: selectedExpertNames.value })
@@ -134,6 +138,7 @@ async function confirmScope() {
 }
 
 async function confirmMerge() {
+  // 地市新标签合并到已有本省标签后，刷新待办与运营统计。
   if (!activeTodo.value || !mergeTarget.value) { ElMessage.warning("请选择已有标签"); return }
   try {
     await resolveTag({ role: props.role, name: activeTodo.value.sourceId, action: "merge", target: mergeTarget.value })
@@ -148,6 +153,7 @@ watch(todos, items => items.forEach(item => { if (item.content && supplementDraf
 </script>
 
 <template>
+  <!-- 待办卡片根据业务动作展示对应输入项和处理按钮。 -->
   <div v-loading="loading">
     <div class="kb-toolbar"><span class="kb-toolbar-title">{{ role === 'ex' ? '专家工作台' : role === 'hq' ? '总部审核' : role === 'fj' || role === 'md' ? '省级审核' : '我的待办' }}</span><span class="kb-muted">{{ role === 'ex' ? '认证推给你的知识、回复被 @ 的研判问题' : '当前身份对应的确认、审核、认证和授权任务' }}</span></div>
     <div v-if="role === 'ex'" class="kb-card expert-profile"><b>专家画像：</b>王教授 · 擅长纺织、外贸、出口订单传导 · 近一年认证 46 条、被 @ 研判 12 次 · 认证知识平均命中率 87%</div>

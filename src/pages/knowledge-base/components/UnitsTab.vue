@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { KnowledgeType, RoleCode, UnitAction, UnitView } from "../types"
 import { useRouter } from "vue-router"
-import { getKnowledgeUnits, runKnowledgeAction } from "../api"
+import { getKnowledgeUnit, getKnowledgeUnits, runKnowledgeAction } from "../api"
 import { actionLabels, knowledgeTypes, qualityLabel, qualityLabels } from "../constants"
 
 const props = defineProps<{ role: RoleCode, selectedId?: string }>()
@@ -17,8 +17,13 @@ const typeDescriptions: Partial<Record<KnowledgeType, string>> = {
 }
 
 const loading = ref(false)
+const loadingMore = ref(false)
 const pageRoot = ref<HTMLElement>()
 const units = ref<UnitView[]>([])
+const total = ref(0)
+const counts = ref<Partial<Record<KnowledgeType, number>>>({})
+const currentPage = ref(1)
+const hasMore = ref(false)
 const type = ref("all")
 const lib = ref<"all" | "pub" | "mine" | "other">("all")
 const level = ref("all")
@@ -36,11 +41,10 @@ const scopeSelection = ref<string[]>([])
 const provinces = ["北京", "天津", "河北", "山西", "辽宁", "吉林", "黑龙江", "上海", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南", "广东", "广西", "海南", "重庆", "四川", "贵州", "云南", "陕西", "甘肃", "新疆", "蒙东"]
 const desensitized = ref(true)
 const keepLocal = ref(true)
+// 知识列表每次从接口获取 10 条，滚动到底部再请求下一批。
 const pageSize = 10
-const visibleCount = ref(pageSize)
-const displayed = computed(() => type.value === "all" ? units.value : units.value.filter(unit => unit.type === type.value))
-const visibleUnits = computed(() => displayed.value.slice(0, visibleCount.value))
-const countOf = (name: string) => name === "all" ? units.value.length : units.value.filter(unit => unit.type === name).length
+const countOf = (name: string) => name === "all" ? Object.values(counts.value).reduce((sum, count) => sum + (count || 0), 0) : counts.value[name as KnowledgeType] || 0
+// 审核类动作在卡片审核区展示，其余可执行动作在操作区展示。
 const reviewActions: UnitAction[] = ["approve-province", "approve-province-expert", "reject-city", "certify", "reject-expert", "publish", "trial", "reject-share"]
 const cardActions = (unit: UnitView) => unit.actions.filter(action => !reviewActions.includes(action) && !["request-access", "discard-city", "reject-draft", "verify", "revise-return"].includes(action))
 const hasReview = (unit: UnitView) => unit.actions.some(action => reviewActions.includes(action))
@@ -52,6 +56,7 @@ const libraryOptions = computed<{ value: typeof lib.value, label: string }[]>(()
 ])
 const sourceOptions = [["all", "全部"], ["文档抽取", "文档抽取"], ["人工录入", "人工录入"], ["流程沉淀", "流程沉淀"]]
 let scrollHost: HTMLElement | null = null
+let requestId = 0
 
 function libraryName(unit: UnitView) {
   if (unit.stage === "c0") return `${unit.city}市 · 地市内`
@@ -67,6 +72,7 @@ function libraryTone(unit: UnitView) {
 }
 
 function flowSteps(unit: UnitView) {
+  // 根据地市、省级、总部来源及知识等级生成流转节点和当前状态。
   const inProvince = ["p", "s", "g"].includes(unit.stage)
   const headquartersOrigin = unit.lib === "通用库" && !unit.origin
   const steps: [string, boolean][] = unit.city
@@ -85,29 +91,75 @@ function flowSteps(unit: UnitView) {
   }))
 }
 
-function revealSelected(id?: string) {
+async function revealSelected(id?: string) {
+  // 从待办跳转时单独取目标详情，无需逐页加载到目标位置。
   if (!id) return
   openLogId.value = id
-  const index = displayed.value.findIndex(unit => unit.id === id)
-  if (index >= 0) visibleCount.value = Math.max(visibleCount.value, Math.ceil((index + 1) / pageSize) * pageSize)
+  if (units.value.some(unit => unit.id === id)) return
+  try {
+    const unit = (await getKnowledgeUnit(id, props.role)).data
+    if (props.selectedId === id && !units.value.some(item => item.id === id)) units.value.unshift(unit)
+  } catch { ElMessage.warning("所选知识暂不可查看") }
 }
 
 function loadMoreOnScroll() {
-  if (!scrollHost || loading.value || visibleCount.value >= displayed.value.length) return
+  if (!scrollHost || loading.value || loadingMore.value || !hasMore.value) return
   if (scrollHost.scrollTop + scrollHost.clientHeight >= scrollHost.scrollHeight - 120) {
-    visibleCount.value = Math.min(visibleCount.value + pageSize, displayed.value.length)
+    void loadMore()
+  }
+}
+
+function filters(page: number) {
+  return { role: props.role, type: type.value, lib: lib.value, level: level.value, source: source.value, keyword: keyword.value, page, pageSize }
+}
+
+async function loadMore() {
+  if (!hasMore.value || loadingMore.value) return
+  const current = requestId
+  let loaded = false
+  loadingMore.value = true
+  try {
+    const page = (await getKnowledgeUnits(filters(currentPage.value + 1))).data
+    if (current !== requestId) return
+    units.value.push(...page.items.filter(item => !units.value.some(unit => unit.id === item.id)))
+    currentPage.value = page.page
+    hasMore.value = page.hasMore
+    loaded = true
+  } catch (error) { ElMessage.error((error as Error).message) } finally {
+    if (current === requestId) {
+      loadingMore.value = false
+      if (loaded) nextTick(loadMoreOnScroll)
+    }
   }
 }
 
 async function refresh() {
+  // 所有筛选由接口处理；新筛选清空旧列表并从第一页重新请求。
+  const current = ++requestId
+  units.value = []
+  total.value = 0
+  counts.value = {}
+  currentPage.value = 1
+  hasMore.value = false
+  loadingMore.value = false
+  if (scrollHost) scrollHost.scrollTop = 0
   loading.value = true
   try {
-    units.value = (await getKnowledgeUnits({ role: props.role, lib: lib.value, level: level.value, source: source.value, keyword: keyword.value })).data
-    revealSelected(props.selectedId)
+    const page = (await getKnowledgeUnits(filters(1))).data
+    if (current !== requestId) return
+    units.value = page.items
+    total.value = page.total
+    counts.value = page.counts
+    currentPage.value = page.page
+    hasMore.value = page.hasMore
+    if (props.selectedId) await revealSelected(props.selectedId)
   } catch (error) {
-    ElMessage.error((error as Error).message)
+    if (current === requestId) ElMessage.error((error as Error).message)
   } finally {
-    loading.value = false
+    if (current === requestId) {
+      loading.value = false
+      nextTick(loadMoreOnScroll)
+    }
   }
 }
 
@@ -117,6 +169,7 @@ function toggleLog(unit: UnitView) {
 }
 
 async function doAction(unit: UnitView, action: UnitAction) {
+  // 引用在本地复制；共享先展示范围表单；其余动作走统一状态流转接口。
   if (action === "cite") {
     try {
       await navigator.clipboard.writeText(`${unit.title}（${unit.src}）`)
@@ -160,6 +213,7 @@ async function saveRevision(unit: UnitView) {
 }
 
 async function submitShare() {
+  // 共享申请要求确认脱敏和保留本省版本，并提交选定的可见范围。
   if (shareScope.value === "指定省份" && !shareProvinces.value.length) { ElMessage.warning("请至少选择一个省份"); return }
   if (!desensitized.value || !keepLocal.value) {
     ElMessage.warning("请先确认已脱敏并保留本省版本")
@@ -194,24 +248,23 @@ function showUnconfigured(menu = "因素图谱") {
   ElMessage.info(`暂未配置其他菜单：${menu}`)
 }
 
-watch([type, lib, level, source, keyword, () => props.role], () => {
-  visibleCount.value = pageSize
-  if (scrollHost) scrollHost.scrollTop = 0
-})
-watch([lib, level, source, keyword, () => props.role], refresh, { immediate: true })
-watch(() => props.selectedId, revealSelected, { immediate: true })
+watch([type, lib, level, source, keyword, () => props.role], refresh, { immediate: true })
+watch(() => props.selectedId, id => { void revealSelected(id) })
 onMounted(() => {
+  // 外层页面不滚动，监听 Tab 内容容器以触发渐进加载。
   scrollHost = pageRoot.value?.closest<HTMLElement>(".kb-tabs__content") ?? null
   scrollHost?.addEventListener("scroll", loadMoreOnScroll, { passive: true })
+  nextTick(loadMoreOnScroll)
 })
 onBeforeUnmount(() => scrollHost?.removeEventListener("scroll", loadMoreOnScroll))
 </script>
 
 <template>
+  <!-- 筛选区、单列知识卡片和共享范围选择由当前 Tab 自行维护。 -->
   <div ref="pageRoot" v-loading="loading">
     <div class="kb-toolbar">
       <span class="kb-toolbar-title">知识单元</span>
-      <span class="kb-muted">通用库与本省库叠加调用，本地优先 · 当前 {{ displayed.length }} 条</span>
+      <span class="kb-muted">通用库与本省库叠加调用，本地优先 · 当前 {{ total }} 条</span>
       <el-button @click="showUnconfigured()">因素图谱</el-button>
       <el-button type="primary" :disabled="role === 'ex'" @click="router.push('/knowledge-base/new')">＋ 新增知识</el-button>
     </div>
@@ -230,8 +283,8 @@ onBeforeUnmount(() => scrollHost?.removeEventListener("scroll", loadMoreOnScroll
       <el-input v-model="keyword" class="unit-search" clearable placeholder="搜索" />
     </div>
 
-    <div v-if="displayed.length" class="kb-list unit-list">
-      <article v-for="unit in visibleUnits" :key="unit.id" class="kb-card unit-card">
+    <div v-if="units.length" class="kb-list unit-list">
+      <article v-for="unit in units" :key="unit.id" class="kb-card unit-card">
         <div class="unit-main">
           <div class="unit-heading">
             <span class="unit-type" :data-type="unit.type">{{ unit.type }}</span>
@@ -291,8 +344,8 @@ onBeforeUnmount(() => scrollHost?.removeEventListener("scroll", loadMoreOnScroll
         </div>
       </article>
     </div>
-    <div v-if="visibleCount < displayed.length" class="load-more-hint">向下滚动加载更多 · 已显示 {{ visibleUnits.length }} / {{ displayed.length }} 条</div>
-    <el-empty v-if="!displayed.length" description="当前筛选条件下暂无知识单元" />
+    <div v-if="total > pageSize" class="load-more-hint">{{ loadingMore ? '正在加载…' : hasMore ? '向下滚动加载更多' : '已加载全部' }} · 第 {{ currentPage }} 页 · 已显示 {{ units.length }} / {{ total }} 条</div>
+    <el-empty v-if="!loading && !units.length" description="当前筛选条件下暂无知识单元" />
     <el-dialog v-model="scopeDialog" title="选择共享范围" width="620px"><div class="scope-dialog-body"><span>共享范围</span><div class="kb-actions"><el-button :type="scopeMode === '全网' ? 'primary' : 'default'" @click="scopeMode = '全网'">全网</el-button><el-button :type="scopeMode === '指定省份' ? 'primary' : 'default'" @click="scopeMode = '指定省份'">指定省份</el-button></div><template v-if="scopeMode === '指定省份'"><span>选择省份（可多选）</span><el-checkbox-group v-model="scopeSelection" class="province-choices"><el-checkbox v-for="province in provinces" :key="province" :value="province">{{ province }}</el-checkbox></el-checkbox-group></template><div class="selected-provinces">{{ scopeMode === '全网' ? '全网共享' : scopeSelection.length ? `已选 ${scopeSelection.length} 个省份：${scopeSelection.join('、')}` : '尚未选择省份' }}</div></div><template #footer><el-button @click="scopeDialog = false">取消</el-button><el-button type="primary" @click="confirmScope">确认范围</el-button></template></el-dialog>
   </div>
 </template>

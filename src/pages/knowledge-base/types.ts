@@ -1,9 +1,12 @@
 export type RoleCode = "fj" | "qz" | "md" | "cf" | "hq" | "ex"
 export type KnowledgeType = "事实结论" | "因素机理" | "分析方法" | "问答对" | "研判案例"
+// c0/c1：地市确认与省级审核；p：省级库；s：共享审核；g：通用库。
 export type UnitStage = "c0" | "c1" | "p" | "s" | "g"
+// 等级依次为草稿、单位认可、专家认证、后验验证。
 export type QualityLevel = 0 | 1 | 2 | 3
 export type UnitAction = "confirm-city" | "revise-return" | "discard-city" | "submit-province" | "approve-province" | "approve-province-expert" | "reject-city" | "recognize" | "reject-draft" | "request-expert" | "certify" | "reject-expert" | "verify" | "request-share" | "publish" | "trial" | "reject-share" | "cite" | "request-access"
 
+// 持久化的知识实体；UnitView 额外包含当前身份的授权与操作信息。
 export interface KnowledgeUnit {
   id: string
   type: KnowledgeType
@@ -44,6 +47,17 @@ export interface UnitFilters {
   level?: string
   source?: string
   keyword?: string
+  page?: number
+  pageSize?: number
+}
+
+export interface UnitPage {
+  items: UnitView[]
+  total: number
+  counts: Partial<Record<KnowledgeType, number>>
+  page: number
+  pageSize: number
+  hasMore: boolean
 }
 
 export interface CreateUnitInput {
@@ -77,6 +91,7 @@ export interface Candidate {
   discardReason?: string
 }
 
+// 文档抽取按“待抽取 → 待逐条校核 → 已抽取”流转。
 export interface KnowledgeDocument {
   id: string
   name: string

@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { Candidate, KnowledgeDocument, KnowledgeType, SampleFile } from "./types"
 import { useRoute, useRouter } from "vue-router"
-import { completeExtraction, getDocument, getDocumentTypeTemplates, getSampleFiles, getTaxonomy, reviewCandidate, startExtraction, uploadDocument } from "./api"
+import { completeExtraction, getDocument, getDocumentTypeTemplates, getSampleFiles, getTaxonomy, mockDocuments, reviewCandidate, startExtraction, uploadDocument } from "./api"
 import { knowledgeTypes } from "./constants"
 import { getKnowledgeRole } from "./role"
 
@@ -10,7 +10,8 @@ defineOptions({ name: "KnowledgeBaseUpload" })
 const route = useRoute()
 const router = useRouter()
 const role = getKnowledgeRole()
-const isMock = import.meta.env.VITE_KB_MOCK !== "false"
+const isMock = mockDocuments
+// step：0 选择文档与模板，1 展示抽取进度，2 逐条校核候选知识。
 const step = ref(0)
 const doc = ref<KnowledgeDocument>()
 const samples = ref<SampleFile[]>([])
@@ -37,6 +38,7 @@ const extractionStages = [
 let progressTimer: number | undefined
 
 function stopProgress() {
+  // 离开页面或结束抽取时清理演示进度定时器。
   if (progressTimer !== undefined) window.clearInterval(progressTimer)
   progressTimer = undefined
 }
@@ -62,6 +64,7 @@ const confirmedCount = computed(() => doc.value?.candidates.filter(item => item.
 const pendingCount = computed(() => doc.value?.candidates.filter(item => item.status === "pending").length || 0)
 
 getTaxonomy().then(({ data }) => { taxonomy.value = data })
+// 文档类型决定默认抽取模板；编辑已有文档时也会恢复其校核进度。
 getDocumentTypeTemplates().then(({ data }) => {
   templates.value = data
   if (doc.value && !selectedTypes.value.length) selectedTypes.value = [...(data[doc.value.type] || [])]
@@ -85,6 +88,7 @@ if (typeof route.query.documentId === "string") {
 }
 
 function pickSample(sample: SampleFile) {
+  // Mock 样例只填充元数据；真实接口使用 pickFile 取得 File 对象。
   selectedFile.value = undefined
   fileName.value = sample.name
   fileSize.value = "1.2 MB"
@@ -122,6 +126,7 @@ function addTag() {
 }
 
 async function start() {
+  // 首次进入先上传文档，再按所选模板抽取；已有文档直接重新抽取。
   if (!fileName.value.trim()) { ElMessage.warning("请选择文件"); return }
   if (!scenes.value.length) { ElMessage.warning("请至少选一个场景"); return }
   if (!isMock && !doc.value && !selectedFile.value) { ElMessage.warning("请选择要上传的文件"); return }
@@ -147,6 +152,7 @@ async function start() {
 }
 
 async function decide(candidate: Candidate, action: "confirm" | "discard" | "undo", content?: string) {
+  // 每条候选知识独立确认、丢弃或撤销，返回的文档覆盖当前校核状态。
   if (!doc.value) return
   try {
     doc.value = (await reviewCandidate({ documentId: doc.value.id, candidateId: candidate.id, role, action, content, reason: action === "discard" ? "人工丢弃" : undefined })).data
@@ -159,6 +165,7 @@ async function confirmRemaining() {
 }
 
 async function finish() {
+  // 只有已确认的候选知识会生成知识单元并计入文档抽取数量。
   if (!doc.value || !confirmedCount.value) { ElMessage.warning("请至少确认一条知识"); return }
   try {
     const count = (await completeExtraction(doc.value.id, role)).data
@@ -169,6 +176,7 @@ async function finish() {
 </script>
 
 <template>
+  <!-- 文档上传、抽取进度、候选知识校核由 step 控制展示。 -->
   <div class="app-container knowledge-upload-page">
     <div class="flow-topbar"><div class="flow-breadcrumb"><el-button link @click="goBack">{{ fromNew ? '新增知识' : '文档库' }}</el-button><span>/</span><span>上传文档</span></div><el-button class="flow-back" @click="goBack">← {{ backLabel }}</el-button></div>
     <h2>上传文档 → 智能抽取 → 校核入库</h2>

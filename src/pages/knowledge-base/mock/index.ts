@@ -1,6 +1,7 @@
 import type { Candidate, DocumentFilters, DocumentView, Factor, KnowledgeDocument, KnowledgeType, KnowledgeUnit, LibrarySummary, OperationsData, QaAnswer, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitAction, UnitFilters, UnitView, UploadDocumentInput } from "../types"
 import seed from "./seed.json"
 
+// 演示数据以 seed 为初始快照，所有写操作持久化到浏览器本地存储。
 const STORAGE_KEY = "knowledge-base-mock-v1"
 const roleInfo: Record<RoleCode, { lib: string, city?: string, name: string }> = {
   fj: { lib: "福建", name: "福建 林工" },
@@ -56,6 +57,7 @@ function initialState(): MockState {
 let state: MockState | undefined
 
 function db() {
+  // 兼容旧版已保存的 Mock 数据，补齐新增字段后复用当前会话内存状态。
   if (!state) {
     try {
       state = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null") as MockState | null || initialState()
@@ -103,6 +105,7 @@ function accessKey(role: RoleCode, id: string) {
 }
 
 function visible(unit: KnowledgeUnit, role: RoleCode) {
+  // 地市草稿仅本市可见；待省审核内容仅本市和对应省级可见。
   const own = roleInfo[role]
   if (unit.stage === "c0") return unit.city === own.city && !!own.city
   if (unit.stage === "c1") return unit.city === own.city || (unit.lib === own.lib && !own.city)
@@ -110,12 +113,14 @@ function visible(unit: KnowledgeUnit, role: RoleCode) {
 }
 
 function locked(unit: KnowledgeUnit, role: RoleCode) {
+  // 他省知识保留目录可见，获授权前隐藏正文、来源和流转记录。
   const own = roleInfo[role]
   return role !== "hq" && role !== "ex" && unit.lib !== "通用库" && unit.lib !== own.lib
     && db().access[accessKey(role, unit.id)]?.status !== "granted"
 }
 
 function actionsFor(unit: KnowledgeUnit, role: RoleCode): UnitAction[] {
+  // 操作按钮由角色、库别、流转阶段和知识等级共同决定。
   if (locked(unit, role)) return db().access[accessKey(role, unit.id)]?.status === "pending" ? [] : ["request-access"]
   const own = roleInfo[role]
   const actions: UnitAction[] = []
@@ -138,6 +143,7 @@ function actionsFor(unit: KnowledgeUnit, role: RoleCode): UnitAction[] {
 }
 
 function viewUnit(unit: KnowledgeUnit, role: RoleCode): UnitView {
+  // 向页面返回角色视图，集中处理内容脱敏和可执行动作。
   const isLocked = locked(unit, role)
   const accessStatus = db().access[accessKey(role, unit.id)]?.status
   return {
@@ -180,6 +186,7 @@ export function getDocumentTypeTemplatesApi() {
 }
 
 export function manageTaxonomyApi(input: TaxonomyActionInput) {
+  // 统一体系由总部维护；省市可申请类型和维护本省扩展标签。
   const own = roleInfo[input.role]
   const data = db()
   const name = input.name.trim()
@@ -234,6 +241,7 @@ export function manageTaxonomyApi(input: TaxonomyActionInput) {
 }
 
 export function getKnowledgeUnitsApi(filters: UnitFilters) {
+  // 先按可见性与筛选条件取列表，再转换为当前角色可见的内容。
   const own = roleInfo[filters.role]
   const units = db().units.filter(unit => {
     if (!visible(unit, filters.role)) return false
@@ -284,6 +292,7 @@ export function createKnowledgeUnitApi(input: { role: RoleCode, type: KnowledgeT
 }
 
 export function runKnowledgeActionApi(input: { id: string, role: RoleCode, action: UnitAction, reason?: string, shareScope?: string, experts?: string[] }) {
+  // 统一处理知识流转、等级变化、授权申请和审计日志。
   const unit = requireUnit(input.id)
   if (!actionsFor(unit, input.role).includes(input.action)) throw new Error("当前角色或状态不允许此操作")
   const own = roleInfo[input.role]
@@ -409,6 +418,7 @@ export function syncPublishedDocumentsApi(role: RoleCode) {
 }
 
 export function startExtractionApi(id: string, role: RoleCode, selectedTypes?: KnowledgeType[]) {
+  // 按文档类型或用户勾选的知识类型生成待校核候选项。
   const doc = requireDocument(id)
   if (doc.lib !== roleInfo[role].lib) throw new Error("无权抽取该文档")
   const templates = seed.candidateTemplates as Record<string, Omit<Candidate, "id" | "status">[]>
@@ -425,6 +435,7 @@ export function startExtractionApi(id: string, role: RoleCode, selectedTypes?: K
 }
 
 export function reviewCandidateApi(input: { documentId: string, candidateId: string, role: RoleCode, action: "confirm" | "discard" | "undo", content?: string, reason?: string }) {
+  // 校核只修改候选状态；正式知识单元在完成抽取时统一创建。
   const doc = requireDocument(input.documentId)
   if (doc.lib !== roleInfo[input.role].lib) throw new Error("无权校核该文档")
   const candidate = doc.candidates.find(item => item.id === input.candidateId)
@@ -444,6 +455,7 @@ export function reviewCandidateApi(input: { documentId: string, candidateId: str
 }
 
 export function completeExtractionApi(id: string, role: RoleCode) {
+  // 仅将已确认的候选项入库，并更新文档抽取数量与状态。
   const doc = requireDocument(id)
   if (doc.lib !== roleInfo[role].lib) throw new Error("无权完成该文档入库")
   if (doc.status !== "待逐条校核") throw new Error("文档当前不在校核阶段")
@@ -468,6 +480,7 @@ export function completeExtractionApi(id: string, role: RoleCode) {
 }
 
 export function askQuestionApi(question: string, role: RoleCode) {
+  // 根据原型样例关键词返回相似问答、生成回答或无匹配结果。
   const text = question.trim()
   if (!text) throw new Error("请输入问题")
   const key = /关税/.test(text) ? "a2" : /农排|灌溉/.test(text) ? "a4" : /空调|度夏/.test(text) ? "a3" : /回落|增速|为什么/.test(text) ? "a1" : ""
@@ -487,6 +500,7 @@ export function askQuestionApi(question: string, role: RoleCode) {
 }
 
 export function runQaActionApi(input: { role: RoleCode, question: string, action: "adopt" | "revise" | "confirm" | "good" | "bad" | "evaluate" | "delegate", unitId?: string, content?: string, referenceIds?: string[], assignee?: RoleCode, assignees?: RoleCode[], assigneeNames?: string[], recipients?: { name: string, role: RoleCode }[] }) {
+  // 问答动作会更新知识版本、调用量、评测集或生成补充待办。
   const own = roleInfo[input.role]
   if (input.action === "adopt" || input.action === "revise") {
     const unit = requireUnit(input.unitId || "")
@@ -529,6 +543,7 @@ export function runQaActionApi(input: { role: RoleCode, question: string, action
 }
 
 function makeTodos(role: RoleCode): TodoItem[] {
+  // 将各业务域中的待处理事项整理为当前身份可见的待办列表。
   const own = roleInfo[role]
   const unitTasks: TodoItem[] = db().units.filter(unit => visible(unit, role)).flatMap(unit => {
     const actions = actionsFor(unit, role).filter(action => !["cite", "request-share", "request-access", "verify", "request-expert"].includes(action))

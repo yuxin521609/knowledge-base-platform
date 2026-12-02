@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => {
   return {
     base: env.VITE_PUBLIC_PATH || "/",
     resolve: { alias: { "@": resolve(__dirname, "src") } },
-    server: { host: true, port: 3333 },
+    server: { host: true, port: 3333, proxy: { "/api": "http://127.0.0.1:3000" } },
     plugins: [
       vue(),
       AutoImport({

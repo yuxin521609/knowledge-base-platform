@@ -12,11 +12,15 @@ import UnitsTab from "./components/UnitsTab.vue"
 
 defineOptions({ name: "KnowledgeBase" })
 
+// 页面统一维护身份、当前 Tab 和概览；各 Tab 通过 changed 事件触发概览刷新。
 const route = useRoute()
 const router = useRouter()
+const useMock = import.meta.env.VITE_KB_MOCK !== "false"
 const role = ref<RoleCode>(getKnowledgeRole())
+const roleLabel = computed(() => roles.find(item => item.value === role.value)?.label || "当前用户")
 const tabs = ["qa", "units", "documents", "todos", "operations"]
-const activeTab = ref(typeof route.query.tab === "string" && tabs.includes(route.query.tab) ? route.query.tab : "qa")
+const defaultTab = useMock ? "qa" : "units"
+const activeTab = ref(typeof route.query.tab === "string" && tabs.includes(route.query.tab) ? route.query.tab : defaultTab)
 const selectedUnitId = ref("")
 const overview = ref<Awaited<ReturnType<typeof getOverview>>["data"]>()
 
@@ -29,12 +33,14 @@ function openUnit(id: string) {
   switchTab("units")
 }
 
+// 将 Tab 写入 URL，便于子页面返回时恢复位置，也支持主应用直接定位。
 function switchTab(tab: string) {
   activeTab.value = tab
   router.replace({ path: "/knowledge-base", query: { tab } })
 }
 
 watch(role, () => {
+  // 演示身份切换后，清除上一个身份选中的知识并重新取统计数据。
   localStorage.setItem("kb-demo-role", role.value)
   selectedUnitId.value = ""
   refreshOverview()
@@ -42,6 +48,7 @@ watch(role, () => {
 watch(() => route.query.tab, tab => { if (typeof tab === "string" && tabs.includes(tab)) activeTab.value = tab })
 
 function logout() {
+  // 嵌入模式不显示退出入口；独立运行时清理当前本地会话。
   mockLogout()
   router.replace("/login")
 }
@@ -50,6 +57,7 @@ refreshOverview()
 </script>
 
 <template>
+  <!-- 顶部概览与身份选择在父页；五个业务 Tab 各自管理列表和操作状态。 -->
   <div class="app-container knowledge-base-page">
     <div class="page-heading">
       <div class="page-title-row">
@@ -62,11 +70,12 @@ refreshOverview()
         </div>
       </div>
       <div class="role-picker">
-        <el-tag type="info" effect="plain">演示数据</el-tag>
+        <el-tag type="info" effect="plain">{{ useMock ? "演示数据" : "知识接后端 · 其他模块演示" }}</el-tag>
         <span>当前身份</span>
-        <el-select v-model="role" style="width: 250px">
+        <el-select v-if="useMock" v-model="role" style="width: 250px">
           <el-option v-for="item in roles" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
+        <strong v-else>{{ roleLabel }}</strong>
         <el-button v-if="!isMicroApp" link @click="logout">退出登录</el-button>
       </div>
     </div>

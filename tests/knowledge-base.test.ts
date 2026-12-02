@@ -347,6 +347,13 @@ test("申请全网共享在知识卡片内确认范围后提交", async () => {
 }, 15000)
 
 test("知识列表先显示 10 条，滚动到底部追加并在切换分类时重置", async () => {
+  const { getKnowledgeUnits } = await import("../src/pages/knowledge-base/api")
+  const firstPage = (await getKnowledgeUnits({ role: "fj", page: 1, pageSize: 10 })).data
+  const secondPage = (await getKnowledgeUnits({ role: "fj", page: 2, pageSize: 10 })).data
+  expect(firstPage.items).toHaveLength(10)
+  expect(secondPage.page).toBe(2)
+  expect(secondPage.items[0].id).not.toBe(firstPage.items[0].id)
+
   const { default: UnitsTab } = await import("../src/pages/knowledge-base/components/UnitsTab.vue")
   const router = testRouter()
   await router.push("/knowledge-base")
@@ -363,11 +370,12 @@ test("知识列表先显示 10 条，滚动到底部追加并在切换分类时�
 
   scrollHost.scrollTop = 1500
   scrollHost.dispatchEvent(new Event("scroll"))
-  await nextTick()
+  await flushPromises()
   expect(wrapper.findAll(".unit-list article").length).toBeGreaterThan(10)
 
   await wrapper.findAll(".type-card").find(button => button.text().includes("事实结论"))!.trigger("click")
   await wrapper.findAll(".type-card").find(button => button.text().includes("全部"))!.trigger("click")
+  await flushPromises()
   expect(wrapper.findAll(".unit-list article")).toHaveLength(10)
   wrapper.unmount()
   scrollHost.remove()

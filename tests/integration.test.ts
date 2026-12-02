@@ -1,4 +1,4 @@
-import { beforeEach, expect, it } from "vitest"
+import { beforeEach, expect, it, vi } from "vitest"
 import { createMemoryHistory } from "vue-router"
 import { getHostSession, mockLogin, mockLogout } from "@/auth/session"
 import { createKnowledgeRouter } from "@/router"
@@ -31,3 +31,25 @@ it("独立运行时只开放登录与知识库路由", async () => {
   await router.push("/knowledge-base")
   expect(router.currentRoute.value.path).toBe("/login")
 }, 60000)
+
+it("真实后端模式只使用后端会话和登录角色", async () => {
+  vi.stubEnv("VITE_KB_MOCK", "false")
+  vi.resetModules()
+  try {
+    const session = await import("@/auth/session")
+    const { getKnowledgeRole } = await import("@/pages/knowledge-base/role")
+    localStorage.setItem("knowledge-base-mock-token", "demo-token")
+    expect(session.isAuthenticated()).toBe(false)
+
+    session.saveBackendSession({ token: "backend-token", user: { id: "u1", username: "admin", role: "hq" } })
+    expect(session.isAuthenticated()).toBe(true)
+    expect(session.getAuthToken()).toBe("backend-token")
+    expect(getKnowledgeRole()).toBe("hq")
+
+    session.mockLogout()
+    expect(session.isAuthenticated()).toBe(false)
+  } finally {
+    vi.unstubAllEnvs()
+    vi.resetModules()
+  }
+})

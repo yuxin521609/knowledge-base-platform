@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { DocumentView, RoleCode, UnitView } from "../types"
 import { useRouter } from "vue-router"
-import { getDocuments, getKnowledgeUnits, getTaxonomy, requestDocumentAccess, syncPublishedDocuments } from "../api"
+import { getDocumentKnowledgeUnits, getDocuments, getTaxonomy, mockDocuments, requestDocumentAccess, syncPublishedDocuments } from "../api"
 
 const props = defineProps<{ role: RoleCode, initialSource?: string }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -9,7 +9,8 @@ const router = useRouter()
 const loading = ref(false)
 const syncing = ref(false)
 const syncStorageKey = "knowledge-base-mock-sync-result"
-const syncResult = ref(import.meta.env.VITE_KB_MOCK !== "false" ? sessionStorage.getItem(syncStorageKey) || "" : "")
+// 同步结果在当前演示会话中保留，切换 Tab 后仍可看到反馈。
+const syncResult = ref(mockDocuments ? sessionStorage.getItem(syncStorageKey) || "" : "")
 const docs = ref<DocumentView[]>([])
 const detail = ref<DocumentView>()
 const detailUnits = ref<UnitView[]>([])
@@ -62,6 +63,7 @@ function uploader(doc: DocumentView) {
 }
 
 function documentBody(doc: DocumentView) {
+  // 原型用场景示例正文模拟预览；未授权的他省文档只展示目录提示。
   if (doc.locked) return "他省本地材料：目录可见，文件内容需授权后可查看。"
   const focus: Record<string, string> = {
     "月度运行分析": "本月全社会用电同比 +2.1%，较上月回落 3.4 个百分点。其中制造业用电同比 −1.8%，居民生活 +6.3%，第三产业 +4.0%。",
@@ -74,22 +76,24 @@ function documentBody(doc: DocumentView) {
 }
 
 async function openDetail(doc: DocumentView) {
+  // 详情中的关联知识按文档名匹配，最多展示三条抽取结果。
   detail.value = doc
   try {
-    const units = (await getKnowledgeUnits({ role: props.role })).data
+    const units = (await getDocumentKnowledgeUnits(props.role)).data
     const stem = doc.name.replace(/\.[^.]+$/, "")
     detailUnits.value = doc.locked ? [] : units.filter(unit => unit.src.includes(doc.name) || unit.src.includes(stem)).slice(0, 3)
   } catch { detailUnits.value = [] }
 }
 
 async function requestAccess(doc: DocumentView) {
+  // Mock 会延迟模拟省级审核，真实接口的授权状态由后端返回。
   if (doc.accessStatus === "granted") { await openDetail(doc); return }
   if (doc.accessStatus === "pending") return
   try {
     await requestDocumentAccess(doc.id, props.role)
     ElMessage.success(`已向${doc.lib}省公司申请授权`)
     await refresh()
-    if (import.meta.env.VITE_KB_MOCK !== "false") window.setTimeout(() => { refresh(); ElMessage.success(`${doc.lib}已审核通过，可查看内容`) }, 2700)
+    if (mockDocuments) window.setTimeout(() => { refresh(); ElMessage.success(`${doc.lib}已审核通过，可查看内容`) }, 2700)
   } catch (error) { ElMessage.error((error as Error).message) }
 }
 
@@ -101,11 +105,12 @@ async function refresh() {
 }
 
 async function syncPublished() {
+  // 从成果库同步新文档，随后刷新列表与首页概览。
   syncing.value = true
   try {
     const count = (await syncPublishedDocuments(props.role)).data
     syncResult.value = count ? `✓ 已同步 ${count} 份新发布成果，标“待抽取”；可逐份点“按模板抽取”` : "当前没有待同步成果"
-    if (import.meta.env.VITE_KB_MOCK !== "false") sessionStorage.setItem(syncStorageKey, syncResult.value)
+    if (mockDocuments) sessionStorage.setItem(syncStorageKey, syncResult.value)
     filters.source = "all"
     await refresh()
     emit("changed")
@@ -118,6 +123,7 @@ watch(() => props.initialSource, source => { filters.source = source || "all" })
 </script>
 
 <template>
+  <!-- 文档筛选列表与详情预览共用当前查询状态。 -->
   <div v-loading="loading">
     <div class="kb-toolbar">
       <span class="kb-toolbar-title">文档库</span>

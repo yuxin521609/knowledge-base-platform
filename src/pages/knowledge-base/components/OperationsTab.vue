@@ -9,6 +9,7 @@ const active = ref("overview")
 const operations = ref<OperationsData>()
 const libraries = ref<LibrarySummary[]>([])
 const loading = ref(false)
+// 运营页包含概览任务和分类标签维护；操作能力随身份变化。
 const groupNames = ["文档类型", "九大类因素", "场景"]
 const groupHints: Record<string, string> = { "文档类型": "决定抽取模板", "九大类因素": "检索与统计口径", "场景": "业务场景" }
 const selectedGroup = ref("文档类型")
@@ -26,6 +27,7 @@ const parents = computed(() => [...(operations.value?.taxonomy["场景"] || []),
 const visibleExtensions = computed(() => operations.value?.extensions.filter(item => props.role === "hq" || props.role === "ex" || item.prov === ownLib.value) || [])
 
 async function refresh() {
+  // 运营统计与库概览来自两个接口，身份切换时一并刷新。
   loading.value = true
   try {
     const [ops, overview] = await Promise.all([getOperations(props.role), getOverview(props.role)])
@@ -44,6 +46,7 @@ async function runTask(id: string) {
 }
 
 async function runTaxonomy(input: Omit<TaxonomyActionInput, "role">) {
+  // 分类维护的增、改、合并和申请共用提交与刷新流程。
   try {
     await manageTaxonomy({ ...input, role: props.role })
     ElMessage.success("分类与标签已更新")
@@ -54,6 +57,7 @@ async function runTaxonomy(input: Omit<TaxonomyActionInput, "role">) {
 }
 
 function selectItem(group: string, name: string) {
+  // 统一分类只允许总部维护，选中项后可重命名或合并。
   if (props.role !== "hq") return
   selectedItem.value = { group, name }
   renameTo.value = name
@@ -84,6 +88,7 @@ watch(() => props.role, refresh, { immediate: true })
 </script>
 
 <template>
+  <!-- 概览任务与分类标签维护由 active 切换。 -->
   <div v-loading="loading">
     <div class="kb-toolbar"><span class="kb-toolbar-title">知识运营</span><span class="kb-muted">资产规模、分类体系、贡献与治理</span></div>
     <el-radio-group v-model="active" style="margin-bottom: 20px">

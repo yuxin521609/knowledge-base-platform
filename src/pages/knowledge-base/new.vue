@@ -18,6 +18,7 @@ const taxonomy = ref<Record<string, string[]>>({})
 const saving = ref(false)
 const attachment = ref<File>()
 
+// 不同知识类型复用一套录入表单；字段顺序也决定保存时的正文顺序。
 const fields: Partial<Record<KnowledgeType, { label: string, placeholder?: string, multiline?: boolean }[]>> = {
   "事实结论": [
     { label: "时间", placeholder: "如 2026 年 11 月上旬" },
@@ -66,6 +67,7 @@ const flowNote = role === "qz" || role === "cf"
 getTaxonomy().then(({ data }) => { taxonomy.value = data })
 
 function selectType(value: KnowledgeType) {
+  // 切换类型时清空旧表单，避免把上一类型的字段保存进新类型。
   type.value = value
   values.value = []
   attachment.value = undefined
@@ -87,6 +89,7 @@ function showUnconfigured() {
 }
 
 async function save() {
+  // 将动态字段整理为“字段名：内容”，提交后返回知识单元列表。
   const title = type.value === "事实结论" ? (values.value[3] || values.value[2]) : values.value[0]
   if (!title?.trim()) { ElMessage.warning("请至少填写标题或结论"); return }
   const content = currentFields.value.map((field, index) => values.value[index]?.trim() ? `${field.label}：${values.value[index].trim()}` : "").filter(Boolean).join("\n")
@@ -102,6 +105,7 @@ async function save() {
 </script>
 
 <template>
+  <!-- 先选择录入方式，再按知识类型展示字段和保存入口。 -->
   <div class="app-container knowledge-flow-page">
     <div class="flow-topbar"><div class="flow-breadcrumb"><el-button link @click="backToUnits">知识单元</el-button><span>/</span><span>新增知识</span></div><el-button class="flow-back" @click="backToUnits">← 返回知识列表</el-button></div>
     <h2>新增知识：选一种方式</h2>
