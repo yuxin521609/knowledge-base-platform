@@ -52,7 +52,7 @@ async function loadMergeTargets(page: number) {
 // 待办由知识审核、授权、问答补充、标签和总部申请等业务汇总。
 const todoLabels: Record<string, string> = {
   "confirm-city": "确认", "revise-return": "去修改", "approve-province": "通过，入省级库", "approve-province-expert": "通过并提请专家认证",
-  recognize: "认可", certify: "认证通过", publish: "通过，发布到通用库",
+  recognize: "认可", certify: "认证通过", "accept-expert": "认可专家认证", "return-expert": "退回专家修改", publish: "通过，发布到通用库",
   trial: "先在 2 个同类省试用", "reject-share": "退回，保留本省",
   "grant-access": "同意授权", "deny-access": "拒绝", "grant-document-access": "同意授权", "deny-document-access": "拒绝", "complete-supplement": "提交给提问人确认", "confirm-supplement": "确认并入库", "confirm-tag": "确认为本省标签", "merge-tag": "合并到已有标签", "submit-reply": "提交回复", "transfer-expert": "转给其他专家", "approve-tag": "纳入统一", "keep-tag": "保留本省", "approve-type": "配置模板后上线", "reject-type": "归入现有类型"
 }
@@ -99,7 +99,7 @@ async function handle(todo: TodoItem, action: string) {
     return
   }
   let reason = ""
-  if (["reject-city", "reject-draft", "reject-share", "deny-access", "deny-document-access", "certify", "reject-expert"].includes(action)) {
+  if (["reject-city", "reject-draft", "reject-share", "deny-access", "deny-document-access", "certify", "reject-expert", "return-expert"].includes(action)) {
     try {
       reason = (await ElMessageBox.prompt(action === "certify" ? "请填写认证意见或参数区间" : "请填写处理意见或退回原因", actionName(action), { inputValidator: value => !!value.trim() || "处理意见不能为空" })).value
     } catch { return }
@@ -179,9 +179,9 @@ watch(todos, items => items.forEach(item => { if (item.content && supplementDraf
         <el-input v-if="todo.category === '被 @' && todo.actions.length" v-model="expertReply" type="textarea" :rows="4" placeholder="请填写回复内容" class="supplement-input" />
         <el-input v-if="todo.category === '问答补充'" v-model="supplementDraft[todo.id]" type="textarea" :rows="3" :placeholder="todo.content ? '核对补充回答，可修改后确认入库' : '写出答复要点和依据'" class="supplement-input" />
         <div class="kb-actions">
-          <el-button v-if="todo.category === '知识审核'" size="small" @click="emit('openUnit', todo.sourceId)">查看知识</el-button>
+          <el-button v-if="['知识审核', '专家认证复核', '退回修改'].includes(todo.category)" size="small" @click="emit('openUnit', todo.sourceId)">查看知识</el-button>
           <el-button v-if="todo.category === '共享申请' && todo.actions.some(action => action === 'publish')" size="small" @click="openScope(todo)">共享省份</el-button>
-          <el-button v-for="action in todo.actions" :key="action" size="small" :type="['discard-city', 'reject-city', 'reject-draft', 'reject-expert', 'reject-share', 'deny-access', 'deny-document-access', 'trial'].includes(action) ? 'default' : 'primary'" @click="handle(todo, action)">{{ actionName(action) }}</el-button>
+          <el-button v-for="action in todo.actions" :key="action" size="small" :type="['discard-city', 'reject-city', 'reject-draft', 'reject-expert', 'return-expert', 'reject-share', 'deny-access', 'deny-document-access', 'trial'].includes(action) ? 'default' : 'primary'" @click="handle(todo, action)">{{ actionName(action) }}</el-button>
           <el-button v-if="todo.actions.some(action => action === 'submit-province')" size="small" @click="holdCity">暂不提交</el-button>
         </div>
       </div>

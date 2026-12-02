@@ -45,7 +45,7 @@ const keepLocal = ref(true)
 const pageSize = 10
 const countOf = (name: string) => name === "all" ? Object.values(counts.value).reduce((sum, count) => sum + (count || 0), 0) : counts.value[name as KnowledgeType] || 0
 // 审核类动作在卡片审核区展示，其余可执行动作在操作区展示。
-const reviewActions: UnitAction[] = ["approve-province", "approve-province-expert", "reject-city", "certify", "reject-expert", "publish", "trial", "reject-share"]
+const reviewActions: UnitAction[] = ["approve-province", "approve-province-expert", "reject-city", "certify", "reject-expert", "accept-expert", "return-expert", "publish", "trial", "reject-share"]
 const cardActions = (unit: UnitView) => unit.actions.filter(action => !reviewActions.includes(action) && !["request-access", "discard-city", "reject-draft", "verify", "revise-return"].includes(action))
 const hasReview = (unit: UnitView) => unit.actions.some(action => reviewActions.includes(action))
 const ownLibrary = computed(() => ({ fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" })[props.role])
@@ -79,7 +79,9 @@ function flowSteps(unit: UnitView) {
     ? [["地市录入", true], ["地市确认", unit.lv >= 1 || unit.stage !== "c0"], ["省级审核", inProvince], ["入省级库", inProvince]]
     : headquartersOrigin ? [["总部录入", true], ["总部认可", unit.lv >= 1]]
       : [["省级录入", true], ["省级认可", unit.lv >= 1]]
-  steps.push(["专家认证", unit.lv >= 2], ["后验验证", unit.lv >= 3])
+  steps.push(["专家认证", unit.lv >= 2])
+  if (!headquartersOrigin) steps.push(["省级认可专家认证", unit.lv >= 2 && !unit.expertReviewPending])
+  steps.push(["后验验证", unit.lv >= 3])
   if (!headquartersOrigin && unit.type !== "事实结论") {
     steps.push(["申请共享", unit.stage === "s" || unit.stage === "g"], ["总部审核", unit.stage === "g"], ["入通用库", unit.stage === "g"])
   }
@@ -206,7 +208,7 @@ async function saveRevision(unit: UnitView) {
   try {
     await runKnowledgeAction({ id: unit.id, role: props.role, action: "revise-return", reason: editDraft.value })
     editingId.value = ""
-    ElMessage.success("已保存修改并确认，可提交省级")
+    ElMessage.success(unit.stage === "c0" ? "已保存修改并确认，可提交省级" : "已保存修改，可重新提请专家认证")
     await refresh()
     emit("changed")
   } catch (error) { ElMessage.error((error as Error).message) }
@@ -296,7 +298,7 @@ onBeforeUnmount(() => scrollHost?.removeEventListener("scroll", loadMoreOnScroll
             <el-input v-if="editingId === unit.id" v-model="editDraft" type="textarea" :rows="5" /><p v-else class="unit-content">{{ unit.content }}</p>
             <div class="unit-meta">出处：{{ unit.src }} · 适用：{{ unit.scope }} · 有效期至 {{ unit.until }} · 贡献：{{ unit.by }}</div>
             <div v-if="unit.use" class="unit-usage">调用方：{{ unit.use }}</div>
-            <div v-if="unit.returnReason" class="unit-return">省公司退回原因：{{ unit.returnReason }}</div>
+            <div v-if="unit.returnReason" class="unit-return">退回修改意见：{{ unit.returnReason }}</div>
           </template>
           <div v-else class="unit-locked">
             他省本地知识：目录可见，内容需授权。

@@ -16,6 +16,8 @@ export const actionLabels: Record<UnitAction, string> = {
   "request-expert": "提请专家认证",
   "certify": "专家认证通过",
   "reject-expert": "提修改意见",
+  "accept-expert": "认可专家认证",
+  "return-expert": "退回专家修改",
   "verify": "登记后验验证",
   "request-share": "申请全网共享",
   "publish": "发布到通用库",

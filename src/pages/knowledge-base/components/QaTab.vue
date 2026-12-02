@@ -1,6 +1,6 @@
 <script lang="ts" setup>
-import type { QaActionInput, QaResult, RoleCode } from "../types"
-import { askQuestion, getSampleQuestions, runQaAction } from "../api"
+import type { QaActionInput, QaResult, RoleCode, UnitView } from "../types"
+import { askQuestion, getSampleQuestions, runKnowledgeAction, runQaAction } from "../api"
 import { qualityLabel } from "../constants"
 
 const props = defineProps<{ role: RoleCode }>()
@@ -168,6 +168,37 @@ function rejectSimilar() {
   generatedSupplement.value = ""
   notice.value = "已标记原答案不适用，请核对下方带引用的候选回答"
 }
+
+async function citeKnowledge(unit: UnitView, index: number) {
+  try {
+    await runKnowledgeAction({ id: unit.id, role: props.role, action: "cite" })
+    unit.cites += 1
+    doneIndex.value = index
+    done.value = "已引用知识"
+    assignVisible.value = false
+    ElMessage.success(done.value)
+    emit("changed")
+  } catch (error) { ElMessage.error((error as Error).message) }
+}
+
+function skipKnowledge(index: number) {
+  if (!answer.value) return
+  const remaining = similarAnswers.value.filter((_, itemIndex) => itemIndex !== index)
+  if (remaining.length) {
+    answer.value = { ...answer.value, matchedUnit: remaining[0], matchedUnits: remaining }
+    return
+  }
+  answer.value = { kind: "none", question: answer.value.question, references: [] }
+  assignVisible.value = true
+}
+
+async function requestKnowledgeAccess(unit: UnitView) {
+  try {
+    await runKnowledgeAction({ id: unit.id, role: props.role, action: "request-access" })
+    ElMessage.success("已提交查看申请")
+    await ask()
+  } catch (error) { ElMessage.error((error as Error).message) }
+}
 </script>
 
 <template>
@@ -186,11 +217,12 @@ function rejectSimilar() {
 
     <div v-if="answer" class="kb-list answer-area">
 
-      <div v-if="answer.kind === 'similar'" class="kb-list similar-list"><div class="similar-heading"><h3>找到相似的已有答案</h3><span class="kb-muted">请确认它能不能回答你这次的问题</span></div><div v-for="(matched, index) in similarAnswers" :key="matched.id" class="kb-card similar-card">
-        <div class="kb-card-head"><el-tag type="success">相似度 {{ index === 0 ? matched.id === 'Q1' ? '93%' : matched.id === 'Q3' ? '88%' : '90%' : '76%' }}</el-tag><h4>{{ matched.title }}</h4></div>
+      <div v-if="answer.kind === 'similar'" class="kb-list similar-list"><div class="similar-heading"><h3>{{ similarAnswers[0]?.type === '问答对' ? '找到相似的已有答案' : '找到相关知识' }}</h3><span class="kb-muted">请确认它能不能回答你这次的问题</span></div><div v-for="(matched, index) in similarAnswers" :key="matched.id" class="kb-card similar-card">
+        <div class="kb-card-head"><el-tag type="success">{{ matched.type === '问答对' ? `相似度 ${index === 0 ? matched.id === 'Q1' ? '93%' : matched.id === 'Q3' ? '88%' : '90%' : '76%'}` : '知识匹配' }}</el-tag><h4>{{ matched.title }}</h4></div>
         <div class="kb-tags"><el-tag>{{ matched.lib }}库</el-tag><el-tag type="info">{{ qualityLabel(matched.lv) }}</el-tag><span class="kb-muted">已被采用 {{ matched.cites }} 次 · 最近更新 {{ matched.log.at(-1)?.[0] }}</span></div>
         <p class="kb-pre">{{ matched.locked ? '内容需所属省份授权' : matched.content }}</p>
-        <template v-if="doneIndex !== index && !matched.locked">
+        <div v-if="matched.locked && matched.actions.includes('request-access')" class="kb-actions"><el-button @click="requestKnowledgeAccess(matched)">申请查看</el-button></div>
+        <template v-if="doneIndex !== index && !matched.locked && matched.type === '问答对'">
           <div v-if="!editing || editingIndex !== index" class="kb-actions">
             <el-button type="primary" @click="act('adopt', undefined, matched.id, index)">适用，直接采用</el-button>
             <el-button @click="editing = true; editingIndex = index; answerText = matched.content">需要修改后采用</el-button>
@@ -201,6 +233,11 @@ function rejectSimilar() {
             <div class="kb-actions"><el-button type="primary" :disabled="!answerText.trim()" @click="act('revise', answerText, matched.id, index)">保存新版本并采用</el-button><el-button @click="editing = false">取消</el-button></div>
           </div>
         </template>
+        <div v-else-if="doneIndex !== index && !matched.locked" class="kb-actions">
+          <el-button v-if="matched.actions.includes('cite')" type="primary" @click="citeKnowledge(matched, index)">适用，引用知识</el-button>
+          <el-button @click="assignVisible = true">转给他人补充</el-button>
+          <el-button @click="skipKnowledge(index)">不适用</el-button>
+        </div>
         <span v-else-if="doneIndex === index" class="kb-done">{{ done }}</span>
       </div><div v-for="(follow, index) in follows" :key="index" class="kb-card follow-card"><div class="kb-card-head"><el-tag>追问</el-tag><strong>问题：{{ answer.matchedUnit?.title }}</strong></div><div class="follow-question">追问：{{ follow.question }}</div><el-input v-if="followEditingIndex === index" v-model="followDraft" type="textarea" :rows="4" /><p v-else class="kb-pre">{{ follow.content }}</p><div v-if="followDoneIndex !== index" class="kb-actions"><template v-if="followEditingIndex === index"><el-button type="primary" :disabled="!followDraft.trim()" @click="actFollow('revise', index)">保存新版本并采用</el-button><el-button @click="followEditingIndex = -1">取消</el-button></template><template v-else><el-button type="primary" @click="actFollow('adopt', index)">适用，直接采用</el-button><el-button @click="followEditingIndex = index; followDraft = follow.content">需要修改后采用</el-button><el-button @click="rejectSimilar">不适用</el-button></template></div><span v-else class="kb-done">{{ done }}</span></div></div>
 
@@ -251,7 +288,6 @@ function rejectSimilar() {
 .sample-questions { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 12px; }
 .sample-questions :deep(.kb-button) { margin: 0; }
 .answer-area { margin-top: 16px; }
-.similar-list { max-height: 62vh; overflow-y: auto; padding-right: 4px; }
 .similar-heading { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .similar-heading h3 { margin: 0; font-size: 16px; }
 .similar-card { border-left: 4px solid #5b2e9c; }
