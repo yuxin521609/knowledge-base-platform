@@ -1,12 +1,13 @@
 <script lang="ts" setup>
 import type { RoleCode, TodoItem, UnitAction } from "../types"
-import { completeSupplement, confirmSupplement, decideDocumentAccess, getOperations, getTodos, handleAccess, handleExpertMention, manageTaxonomy, resolveTag, runKnowledgeAction } from "../api"
+import { completeSupplement, confirmSupplement, decideDocumentAccess, getOperationList, getTodos, handleAccess, handleExpertMention, manageTaxonomy, resolveTag, runKnowledgeAction } from "../api"
+import { useInfinitePage } from "../composables/useInfinitePage"
 import { actionLabels } from "../constants"
 
 const props = defineProps<{ role: RoleCode }>()
 const emit = defineEmits<{ changed: [], openUnit: [id: string] }>()
-const todos = ref<TodoItem[]>([])
-const loading = ref(false)
+const pageRoot = ref<HTMLElement>()
+const { items: todos, total, loading, loadingMore, refresh } = useInfinitePage(pageRoot, async page => (await getTodos(props.role, page)).data)
 const supplementDraft = reactive<Record<string, string>>({})
 const expertDialog = ref(false)
 const scopeDialog = ref(false)
@@ -33,6 +34,20 @@ const chosenProvinces = ref<string[]>([])
 const provinces = ["北京", "天津", "河北", "山西", "辽宁", "吉林", "黑龙江", "上海", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南", "广东", "广西", "海南", "重庆", "四川", "贵州", "云南", "陕西", "甘肃", "新疆", "蒙东"]
 const mergeTargets = ref<string[]>([])
 const mergeTarget = ref("")
+const mergeTargetPage = ref(1)
+const mergeTargetHasMore = ref(false)
+const mergeTargetsLoading = ref(false)
+
+async function loadMergeTargets(page: number) {
+  if (!activeTodo.value || mergeTargetsLoading.value) return
+  mergeTargetsLoading.value = true
+  try {
+    const result = (await getOperationList("extensions", props.role, page, { status: "本省可用", exclude: activeTodo.value.sourceId })).data
+    mergeTargets.value = page === 1 ? result.items.map(item => item.t) : [...mergeTargets.value, ...result.items.map(item => item.t)]
+    mergeTargetPage.value = result.page
+    mergeTargetHasMore.value = result.hasMore
+  } finally { mergeTargetsLoading.value = false }
+}
 
 // 待办由知识审核、授权、问答补充、标签和总部申请等业务汇总。
 const todoLabels: Record<string, string> = {
@@ -43,11 +58,6 @@ const todoLabels: Record<string, string> = {
 }
 const actionName = (action: string) => todoLabels[action] || actionLabels[action as UnitAction]
 const holdCity = () => ElMessage.info("已保留在本市，可随时提交")
-
-async function refresh() {
-  loading.value = true
-  try { todos.value = (await getTodos(props.role)).data } catch (error) { ElMessage.error((error as Error).message) } finally { loading.value = false }
-}
 
 async function handle(todo: TodoItem, action: string) {
   // 按待办动作分派到对应业务接口；需要补充信息的动作先打开选择或输入界面。
@@ -63,8 +73,8 @@ async function handle(todo: TodoItem, action: string) {
     return
   }
   if (action === "merge-tag") {
-    activeTodo.value = todo; mergeTarget.value = ""
-    try { mergeTargets.value = (await getOperations(props.role)).data.extensions.filter(item => item.st === "本省可用" && item.t !== todo.sourceId).map(item => item.t) } catch { mergeTargets.value = [] }
+    activeTodo.value = todo; mergeTarget.value = ""; mergeTargets.value = []; mergeTargetHasMore.value = false
+    try { await loadMergeTargets(1) } catch { mergeTargets.value = [] }
     mergeDialog.value = true
     return
   }
@@ -156,7 +166,7 @@ watch(todos, items => items.forEach(item => { if (item.content && supplementDraf
 
 <template>
   <!-- 待办卡片根据业务动作展示对应输入项和处理按钮。 -->
-  <div v-loading="loading">
+  <div ref="pageRoot" v-loading="loading">
     <div class="kb-toolbar"><span class="kb-toolbar-title">{{ role === 'ex' ? '专家工作台' : role === 'hq' ? '总部审核' : role === 'fj' || role === 'md' ? '省级审核' : '我的待办' }}</span><span class="kb-muted">{{ role === 'ex' ? '认证推给你的知识、回复被 @ 的研判问题' : '当前身份对应的确认、审核、认证和授权任务' }}</span></div>
     <div v-if="role === 'ex'" class="kb-card expert-profile"><b>专家画像：</b>王教授 · 擅长纺织、外贸、出口订单传导 · 近一年认证 46 条、被 @ 研判 12 次 · 认证知识平均命中率 87%</div>
     <div v-if="todos.length" class="kb-list">
@@ -177,9 +187,10 @@ watch(todos, items => items.forEach(item => { if (item.content && supplementDraf
       </div>
     </div>
     <el-empty v-else description="当前身份暂无待办" />
+    <div v-if="todos.length" class="kb-muted" style="padding: 12px 0; text-align: center">{{ loadingMore ? '正在加载…' : `已加载 ${todos.length} / ${total} 项待办` }}</div>
     <el-dialog v-model="expertDialog" :title="expertPurpose === 'transfer' ? '选择转交专家' : '选择补充专家'" width="560px"><div class="expert-picker-body"><div><div class="expert-section-title">专家组（勾选后发送给全组专家）</div><div class="expert-groups"><button v-for="province in ['福建', '蒙东', '江苏', '通用库']" :key="province" type="button" :class="{ active: expertGroups.includes(province) }" @click="toggleExpertGroup(province)"><span class="expert-check">{{ expertGroups.includes(province) ? '✓' : '' }}</span>{{ province }}（{{ expertNames.filter(item => item.province === province).length }} 位）</button></div></div><div><div class="expert-section-title">搜索专家（指定某位专家）</div><el-input v-model="expertQuery" placeholder="搜索专家姓名或专长" clearable /></div><div><div class="expert-section-title">选择专家（可多选）</div><div class="expert-choices"><button v-for="expert in filteredExperts" :key="expert.name" type="button" :class="{ active: selectedExpertNames.includes(expert.name) }" @click="toggleExpert(expert.name)"><span class="expert-check">{{ selectedExpertNames.includes(expert.name) ? '✓' : '' }}</span><span><b>{{ expert.name }}</b><small>{{ expert.speciality }}</small><em>{{ expert.province }} · 近一年认证 {{ expert.count }} 条 · 命中率 {{ expert.hit }}</em></span></button><span v-if="!filteredExperts.length" class="kb-muted">没有匹配专家，可清空搜索</span></div></div><p class="expert-selected">{{ selectedExpertNames.length ? `已选 ${selectedExpertNames.length} 位：${selectedExpertNames.join('、')}` : '尚未选择专家' }}</p></div><template #footer><el-button @click="expertDialog = false">取消</el-button><el-button type="primary" :disabled="!selectedExpertNames.length" @click="confirmExpert">{{ expertPurpose === 'transfer' ? '确认转交' : '确认选择' }}</el-button></template></el-dialog>
     <el-dialog v-model="scopeDialog" title="选择共享范围" width="620px"><div class="kb-actions"><el-button v-for="mode in ['全网', '指定省份']" :key="mode" :type="scopeMode === mode ? 'primary' : 'default'" @click="scopeMode = mode">{{ mode }}</el-button></div><el-checkbox-group v-if="scopeMode === '指定省份'" v-model="chosenProvinces" class="province-choices"><el-checkbox v-for="province in provinces" :key="province" :value="province">{{ province }}</el-checkbox></el-checkbox-group><template #footer><el-button @click="scopeDialog = false">取消</el-button><el-button type="primary" @click="confirmScope">确认发布</el-button></template></el-dialog>
-    <el-dialog v-model="mergeDialog" title="合并到已有标签" width="560px"><p>申请标签：{{ activeTodo?.sourceId }}</p><el-select v-model="mergeTarget" placeholder="选择已有本省标签" style="width: 100%"><el-option v-for="name in mergeTargets" :key="name" :label="name" :value="name" /></el-select><template #footer><el-button @click="mergeDialog = false">取消</el-button><el-button type="primary" @click="confirmMerge">确认合并</el-button></template></el-dialog>
+    <el-dialog v-model="mergeDialog" title="合并到已有标签" width="560px"><p>申请标签：{{ activeTodo?.sourceId }}</p><el-select v-model="mergeTarget" placeholder="选择已有本省标签" style="width: 100%"><el-option v-for="name in mergeTargets" :key="name" :label="name" :value="name" /></el-select><el-button v-if="mergeTargetHasMore" link :loading="mergeTargetsLoading" @click="loadMergeTargets(mergeTargetPage + 1)">加载更多标签</el-button><template #footer><el-button @click="mergeDialog = false">取消</el-button><el-button type="primary" @click="confirmMerge">确认合并</el-button></template></el-dialog>
   </div>
 </template>
 

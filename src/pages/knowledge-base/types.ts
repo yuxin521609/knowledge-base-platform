@@ -114,6 +114,16 @@ export interface DocumentFilters {
   type?: string
   source?: string
   keyword?: string
+  page?: number
+  pageSize?: number
+}
+
+export interface Page<T> {
+  items: T[]
+  total: number
+  page: number
+  pageSize: number
+  hasMore: boolean
 }
 
 export interface DocumentView extends KnowledgeDocument {

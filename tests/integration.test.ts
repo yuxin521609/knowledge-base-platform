@@ -71,3 +71,18 @@ it("子应用会话要求后端令牌和匹配的角色", async () => {
     vi.resetModules()
   }
 })
+
+it("记录列表接口在 Mock 模式也只返回指定页", async () => {
+  const api = await import("@/pages/knowledge-base/api")
+  const first = (await api.getDocuments({ role: "hq", page: 1 })).data
+  const second = (await api.getDocuments({ role: "hq", page: 2 })).data
+  expect(first.items).toHaveLength(10)
+  expect(second.items.length).toBeGreaterThan(0)
+  expect(second.items.length).toBeLessThanOrEqual(10)
+  expect(first.total).toBe(second.total)
+  expect(first.items.some(item => second.items.some(other => other.id === item.id))).toBe(false)
+  expect((await api.getTodos("hq")).data.items.length).toBeLessThanOrEqual(10)
+  expect((await api.getOperationList("extensions", "hq")).data.items.length).toBeLessThanOrEqual(10)
+  expect((await api.getOperations("hq")).data).not.toHaveProperty("extensions")
+  expect((await api.getOverview("hq")).data).not.toHaveProperty("libraries")
+})

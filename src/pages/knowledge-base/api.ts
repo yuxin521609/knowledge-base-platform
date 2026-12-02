@@ -1,5 +1,5 @@
 import type { AxiosRequestConfig } from "axios"
-import type { CreateUnitInput, DocumentFilters, DocumentView, Factor, KnowledgeDocument, KnowledgeType, LibrarySummary, OperationsData, QaActionInput, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitActionInput, UnitFilters, UnitPage, UnitView, UploadDocumentInput } from "./types"
+import type { CreateUnitInput, DocumentFilters, DocumentView, Factor, KnowledgeDocument, KnowledgeType, LibrarySummary, OperationsData, Page, QaActionInput, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitActionInput, UnitFilters, UnitPage, UnitView, UploadDocumentInput } from "./types"
 import { request } from "@/http/axios"
 import * as mock from "./mock"
 
@@ -12,17 +12,31 @@ function call<T>(config: AxiosRequestConfig, local: () => Promise<ApiResponseDat
   return useMock ? local() : request<ApiResponseData<T>>(config)
 }
 
+/** 演示数据沿用真实接口的分页结构，切换环境后页面逻辑保持一致。 */
+function localPage<T>(items: T[], page = 1): ApiResponseData<Page<T>> {
+  const pageSize = 10
+  const offset = (page - 1) * pageSize
+  return { code: 0, data: { items: items.slice(offset, offset + pageSize), total: items.length, page, pageSize, hasMore: offset + pageSize < items.length }, message: "操作成功" }
+}
+
 // 概览、分类和文档模板数据。
-export const getOverview = (role: RoleCode) => call<{ libraries: LibrarySummary[], unitCount: number, documentCount: number, todoCount: number, scope: string }>(
-  { url: "knowledge/overview", method: "get" }, () => mock.getOverviewApi(role)
+export const getOverview = (role: RoleCode) => call<{ unitCount: number, documentCount: number, todoCount: number, scope: string }>(
+  { url: "knowledge/overview", method: "get" }, async () => {
+    const { data: { libraries: _libraries, ...data }, ...response } = await mock.getOverviewApi(role)
+    return { ...response, data }
+  }
 )
 
-export const getSampleQuestions = () => call<string[]>(
-  { url: "knowledge/questions/samples", method: "get" }, mock.getQuestionsApi
+export const getLibraries = (role: RoleCode, page = 1) => call<Page<LibrarySummary>>(
+  { url: "knowledge/libraries", method: "get", params: { page, pageSize: 10 } }, async () => localPage((await mock.getOverviewApi(role)).data.libraries, page)
 )
 
-export const getSampleFiles = () => call<SampleFile[]>(
-  { url: "knowledge/documents/sample-files", method: "get" }, mock.getSampleFilesApi
+export const getSampleQuestions = (page = 1) => call<Page<string>>(
+  { url: "knowledge/questions/samples", method: "get", params: { page, pageSize: 10 } }, async () => localPage((await mock.getQuestionsApi()).data, page)
+)
+
+export const getSampleFiles = (page = 1) => call<Page<SampleFile>>(
+  { url: "knowledge/documents/sample-files", method: "get", params: { page, pageSize: 10 } }, async () => localPage((await mock.getSampleFilesApi()).data, page)
 )
 
 export const getTaxonomy = () => call<Record<string, string[]>>(
@@ -71,7 +85,7 @@ export const runKnowledgeAction = (input: UnitActionInput) => {
 
 export const getDocuments = (filters: DocumentFilters) => {
   const { role, ...params } = filters
-  return call<DocumentView[]>({ url: "knowledge/documents", method: "get", params }, () => mock.getDocumentsApi(filters))
+  return call<Page<DocumentView>>({ url: "knowledge/documents", method: "get", params: { page: 1, pageSize: 10, ...params } }, async () => localPage((await mock.getDocumentsApi(filters)).data, filters.page))
 }
 
 // 演示文档的关联知识来自同一份演示数据，避免混入后端知识。
@@ -135,8 +149,8 @@ export const runQaAction = (input: QaActionInput) => {
   return call<{ evaluationCount: number }>({ url: "knowledge/qa/actions", method: "post", data }, () => mock.runQaActionApi(input))
 }
 
-export const getTodos = (role: RoleCode) => call<TodoItem[]>(
-  { url: "knowledge/todos", method: "get" }, () => mock.getTodosApi(role)
+export const getTodos = (role: RoleCode, page = 1) => call<Page<TodoItem>>(
+  { url: "knowledge/todos", method: "get", params: { page, pageSize: 10 } }, async () => localPage((await mock.getTodosApi(role)).data, page)
 )
 
 export const handleExpertMention = (input: { role: RoleCode, reply?: string, transfer?: string[] }) => call<{ reply?: string, transfer?: string[] }>(
@@ -163,14 +177,35 @@ export const handleAccess = (input: { role: RoleCode, key: string, granted: bool
   return call<string>({ url: `knowledge/access-requests/${encodeURIComponent(input.key)}/decision`, method: "post", data }, () => mock.handleAccessApi(input))
 }
 
-export const getOperations = (role: RoleCode) => call<OperationsData>(
-  { url: "knowledge/operations", method: "get" }, () => mock.getOperationsApi(role)
+export const getOperations = (role: RoleCode) => call<Pick<OperationsData, "kpis" | "taxonomy">>(
+  { url: "knowledge/operations", method: "get" }, async () => {
+    const { data: { kpis, taxonomy }, ...response } = await mock.getOperationsApi(role)
+    return { ...response, data: { kpis, taxonomy } }
+  }
 )
+
+type OperationList = "rank" | "tasks" | "extensions" | "taxonomyVersions" | "typeRequests"
+export function getOperationList<K extends OperationList>(list: K, role: RoleCode, page = 1, filters?: { status?: string, exclude?: string }) {
+  type Item = NonNullable<OperationsData[K]>[number]
+  return call<Page<Item>>(
+    { url: `knowledge/operations/${list}`, method: "get", params: { page, pageSize: 10, ...filters } },
+    async () => {
+      const data = (await mock.getOperationsApi(role)).data
+      const ownLib = { fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" }[role]
+      const items = list === "extensions"
+        ? data.extensions.filter(item => (role === "hq" || role === "ex" || item.prov === ownLib)
+            && (!filters?.status || item.st === filters.status)
+            && (!filters?.exclude || item.t !== filters.exclude))
+        : data[list] || []
+      return localPage(items as Item[], page)
+    }
+  )
+}
 
 export const runOperationTask = (id: string, role: RoleCode) => call<string>(
   { url: `knowledge/operations/tasks/${encodeURIComponent(id)}/run`, method: "post" }, () => mock.runOperationTaskApi(id, role)
 )
 
-export const getFactors = () => call<Factor[]>(
-  { url: "knowledge/factors", method: "get" }, mock.getFactorsApi
+export const getFactors = (page = 1) => call<Page<Factor>>(
+  { url: "knowledge/factors", method: "get", params: { page, pageSize: 10 } }, async () => localPage((await mock.getFactorsApi()).data, page)
 )

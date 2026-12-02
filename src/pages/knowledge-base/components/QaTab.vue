@@ -51,8 +51,8 @@ const stepIndex = computed(() => !answer.value ? -1 : answer.value.kind === "sim
 const followMode = computed(() => answer.value?.kind === "similar" && answer.value.matchedUnit?.id === "Q2")
 
 getSampleQuestions().then(({ data }) => {
-  samples.value = data
-  question.value = data[0] || ""
+  samples.value = data.items
+  question.value = data.items[0] || ""
 })
 
 async function ask(text = question.value) {

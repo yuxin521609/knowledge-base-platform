@@ -70,8 +70,8 @@ getDocumentTypeTemplates().then(({ data }) => {
   if (doc.value && !selectedTypes.value.length) selectedTypes.value = [...(data[doc.value.type] || [])]
 })
 if (isMock) getSampleFiles().then(({ data }) => {
-  samples.value = data
-  if (!route.query.documentId && data.length) pickSample(data[0])
+  samples.value = data.items
+  if (!route.query.documentId && data.items.length) pickSample(data.items[0])
 })
 
 if (typeof route.query.documentId === "string") {

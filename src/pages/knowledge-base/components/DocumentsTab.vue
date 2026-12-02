@@ -2,17 +2,17 @@
 import type { DocumentView, RoleCode, UnitView } from "../types"
 import { useRouter } from "vue-router"
 import { downloadDocument, getDocumentKnowledgeUnits, getDocuments, getTaxonomy, mockDocuments, requestDocumentAccess, syncPublishedDocuments } from "../api"
+import { useInfinitePage } from "../composables/useInfinitePage"
 
 const props = defineProps<{ role: RoleCode, initialSource?: string }>()
 const emit = defineEmits<{ changed: [] }>()
 const router = useRouter()
-const loading = ref(false)
+const pageRoot = ref<HTMLElement>()
 const syncing = ref(false)
 const downloading = ref(false)
 const syncStorageKey = "knowledge-base-mock-sync-result"
 // 同步结果在当前演示会话中保留，切换 Tab 后仍可看到反馈。
 const syncResult = ref(mockDocuments ? sessionStorage.getItem(syncStorageKey) || "" : "")
-const docs = ref<DocumentView[]>([])
 const detail = ref<DocumentView>()
 const detailUnits = ref<UnitView[]>([])
 const detailMeta = computed(() => detail.value ? [
@@ -38,6 +38,8 @@ const cards = computed(() => {
 })
 const taxonomy = ref<Record<string, string[]>>({})
 const filters = reactive({ lib: "all" as "all" | "pub" | "mine" | "other", type: "all", source: props.initialSource || "all" })
+const { items: docs, total, loading, loadingMore, refresh } = useInfinitePage(pageRoot, async page =>
+  (await getDocuments({ role: props.role, ...filters, keyword: search.value, page, pageSize: 10 })).data)
 const ownLibrary = computed(() => ({ fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" })[props.role])
 const libraryOptions = computed<{ value: typeof filters.lib, label: string }[]>(() => [
   { value: "all", label: "全部" }, { value: "pub", label: "通用库" },
@@ -119,13 +121,6 @@ async function requestAccess(doc: DocumentView) {
   } catch (error) { ElMessage.error((error as Error).message) }
 }
 
-async function refresh() {
-  loading.value = true
-  try {
-    docs.value = (await getDocuments({ role: props.role, ...filters, keyword: search.value })).data
-  } catch (error) { ElMessage.error((error as Error).message) } finally { loading.value = false }
-}
-
 async function syncPublished() {
   // 从成果库同步新文档，随后刷新列表与首页概览。
   syncing.value = true
@@ -146,7 +141,7 @@ watch(() => props.initialSource, source => { filters.source = source || "all" })
 
 <template>
   <!-- 文档筛选列表与详情预览共用当前查询状态。 -->
-  <div v-loading="loading">
+  <div ref="pageRoot" v-loading="loading">
     <div class="kb-toolbar">
       <span class="kb-toolbar-title">文档库</span>
       <span class="kb-muted">原样保存报告与问答，供检索和引用出处；上传后由平台统一抽取模型拆成知识单元</span>
@@ -181,6 +176,7 @@ watch(() => props.initialSource, source => { filters.source = source || "all" })
       <el-table-column label="状态" width="118"><template #default="scope"><span class="document-status" :data-status="scope.row.locked ? 'locked' : scope.row.status">{{ scope.row.locked ? '需授权' : scope.row.accessStatus === 'granted' ? '已授权' : scope.row.status }}</span></template></el-table-column>
       <el-table-column label="操作" width="120" fixed="right"><template #default="scope"><el-button v-if="scope.row.canExtract" size="small" :type="scope.row.status === '待抽取' ? 'primary' : 'default'" @click="router.push({ path: '/knowledge-base/upload', query: { documentId: scope.row.id } })">{{ scope.row.status === '待逐条校核' ? '继续校核' : scope.row.status === '待抽取' ? '按模板抽取' : '重新抽取' }}</el-button><el-button v-else-if="scope.row.lib !== ownLibrary && scope.row.lib !== '通用库' && role !== 'hq' && role !== 'ex'" size="small" :disabled="scope.row.accessStatus === 'pending'" @click="requestAccess(scope.row as DocumentView)">{{ scope.row.accessStatus === 'pending' ? '待审核' : scope.row.accessStatus === 'granted' ? '查看' : '申请授权' }}</el-button></template></el-table-column>
     </el-table>
+    <div class="kb-muted" style="padding: 12px 0; text-align: center">{{ loadingMore ? '正在加载…' : `已加载 ${docs.length} / ${total} 份文档` }}</div>
     <el-dialog :model-value="!!detail" :title="detail?.name" width="min(880px, 92vw)" @close="detail = undefined">
       <template v-if="detail"><div class="detail-meta"><div v-for="item in detailMeta" :key="item[0]"><span>{{ item[0] }}</span>{{ item[1] }}</div></div><h4>文件内容</h4><div class="document-body">{{ documentBody(detail) }}</div><el-button v-if="!mockDocuments && detail.hasFile" :loading="downloading" @click="downloadFile(detail)">下载原文件</el-button><div v-if="!detail.locked" class="detail-chips"><el-tag v-if="detail.status !== '待抽取'" type="success">场景：{{ detail.scene }}</el-tag><el-tag v-if="detailTag" type="success">二级标签：{{ detailTag }}</el-tag></div><h4>抽出知识单元（{{ detail.locked || detail.status === '待抽取' ? 0 : detail.extractedCount }}）</h4><div v-if="detailUnits.length || detailPreview.length" class="detail-units"><div v-for="unit in detailUnits" :key="unit.id"><el-tag size="small">{{ unit.type }}</el-tag><strong>{{ unit.title }}</strong><p>{{ unit.content }}</p><small>出处：{{ unit.src }} · 适用：{{ unit.scope }} · 有效期至 {{ unit.until }} · 贡献：{{ unit.by }}</small></div><div v-for="unit in detailPreview" :key="unit.id"><el-tag size="small">{{ unit.type }}</el-tag><strong>{{ unit.title }}</strong><p>{{ unit.content }}</p><small>出处：{{ detail.name }} · {{ unit.src }} · 适用：{{ detail.scene }} · {{ detail.lib }}</small></div><small v-if="detailPreview.length">{{ mockDocuments ? '原型展示' : '展示' }}前 {{ detailPreview.length }} 条，完整 {{ detail.extractedCount }} 条已入库。</small></div><el-empty v-else :description="detail.locked ? '他省材料：目录可见，内容需授权。' : '尚未抽取知识单元，可回到列表点“按模板抽取”。'" :image-size="64" /></template>
     </el-dialog>
