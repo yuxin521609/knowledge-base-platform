@@ -1,13 +1,14 @@
 <script lang="ts" setup>
 import type { DocumentView, RoleCode, UnitView } from "../types"
 import { useRouter } from "vue-router"
-import { getDocumentKnowledgeUnits, getDocuments, getTaxonomy, mockDocuments, requestDocumentAccess, syncPublishedDocuments } from "../api"
+import { downloadDocument, getDocumentKnowledgeUnits, getDocuments, getTaxonomy, mockDocuments, requestDocumentAccess, syncPublishedDocuments } from "../api"
 
 const props = defineProps<{ role: RoleCode, initialSource?: string }>()
 const emit = defineEmits<{ changed: [] }>()
 const router = useRouter()
 const loading = ref(false)
 const syncing = ref(false)
+const downloading = ref(false)
 const syncStorageKey = "knowledge-base-mock-sync-result"
 // 同步结果在当前演示会话中保留，切换 Tab 后仍可看到反馈。
 const syncResult = ref(mockDocuments ? sessionStorage.getItem(syncStorageKey) || "" : "")
@@ -20,7 +21,7 @@ const detailMeta = computed(() => detail.value ? [
   ["场景", detail.value.status === "待抽取" ? "—" : detail.value.scene],
   ["上传人", uploader(detail.value)], ["上传时间", uploadedAt(detail.value)]
 ] : [])
-const detailTag = computed(() => detail.value?.tags.find(tag => tag !== detail.value?.scene) || ({ "外贸关税": "鞋服出口", "农业排灌": "沙地井灌", "高载能": "光伏治沙" } as Record<string, string>)[detail.value?.scene || ""] || "台风过境")
+const detailTag = computed(() => detail.value?.tags.find(tag => tag !== detail.value?.scene) || (mockDocuments ? ({ "外贸关税": "鞋服出口", "农业排灌": "沙地井灌", "高载能": "光伏治沙" } as Record<string, string>)[detail.value?.scene || ""] || "台风过境" : ""))
 const detailPreview = computed(() => detailUnits.value.length || detail.value?.locked || detail.value?.status !== "已抽取" ? [] : detail.value.candidates.slice(0, 3))
 const search = ref("")
 const stats: Record<string, [string, string, string, string, string, string]> = {
@@ -31,6 +32,7 @@ const stats: Record<string, [string, string, string, string, string, string]> = 
   cf: ["74 份", "分析报告 48、工作经验方法 26", "236 条", "事实结论 8条、因素机理 14条、分析方法 52条、问答对 77条、研判案例 19条", "31 次", "累计共引用 2,460 次"]
 }
 const cards = computed(() => {
+  if (!mockDocuments) return []
   const values = stats[props.role]
   return values ? ["已发布成果", "抽出知识单元", "本月被引用"].map((label, index) => ({ label, value: values[index * 2], note: values[index * 2 + 1] })) : []
 })
@@ -65,6 +67,7 @@ function uploader(doc: DocumentView) {
 function documentBody(doc: DocumentView) {
   // 原型用场景示例正文模拟预览；未授权的他省文档只展示目录提示。
   if (doc.locked) return "他省本地材料：目录可见，文件内容需授权后可查看。"
+  if (!mockDocuments) return doc.hasFile ? "原文件按上传格式保存，可下载查看；下方展示抽取结果。" : "当前仅有文档目录和抽取记录，暂无可下载的原文件。"
   const focus: Record<string, string> = {
     "月度运行分析": "本月全社会用电同比 +2.1%，较上月回落 3.4 个百分点。其中制造业用电同比 −1.8%，居民生活 +6.3%，第三产业 +4.0%。",
     "迎峰度夏": "入夏以来最高负荷同比增长 4.8%，空调负荷占比约 34%。7—8 月持续高温期间，居民日电量多次刷新年内峰值。",
@@ -78,11 +81,30 @@ function documentBody(doc: DocumentView) {
 async function openDetail(doc: DocumentView) {
   // 详情中的关联知识按文档名匹配，最多展示三条抽取结果。
   detail.value = doc
+  detailUnits.value = []
+  if (!mockDocuments) return
   try {
     const units = (await getDocumentKnowledgeUnits(props.role)).data
     const stem = doc.name.replace(/\.[^.]+$/, "")
     detailUnits.value = doc.locked ? [] : units.filter(unit => unit.src.includes(doc.name) || unit.src.includes(stem)).slice(0, 3)
   } catch { detailUnits.value = [] }
+}
+
+async function downloadFile(doc: DocumentView) {
+  downloading.value = true
+  try {
+    const blob = await downloadDocument(doc.id)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = doc.name
+    document.body.append(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 0)
+  } catch (error) {
+    ElMessage.error((error as { response?: { status?: number } }).response?.status === 404 ? "该文档暂无可下载的原文件" : "下载失败，请检查权限后重试")
+  } finally { downloading.value = false }
 }
 
 async function requestAccess(doc: DocumentView) {
@@ -160,7 +182,7 @@ watch(() => props.initialSource, source => { filters.source = source || "all" })
       <el-table-column label="操作" width="120" fixed="right"><template #default="scope"><el-button v-if="scope.row.canExtract" size="small" :type="scope.row.status === '待抽取' ? 'primary' : 'default'" @click="router.push({ path: '/knowledge-base/upload', query: { documentId: scope.row.id } })">{{ scope.row.status === '待逐条校核' ? '继续校核' : scope.row.status === '待抽取' ? '按模板抽取' : '重新抽取' }}</el-button><el-button v-else-if="scope.row.lib !== ownLibrary && scope.row.lib !== '通用库' && role !== 'hq' && role !== 'ex'" size="small" :disabled="scope.row.accessStatus === 'pending'" @click="requestAccess(scope.row as DocumentView)">{{ scope.row.accessStatus === 'pending' ? '待审核' : scope.row.accessStatus === 'granted' ? '查看' : '申请授权' }}</el-button></template></el-table-column>
     </el-table>
     <el-dialog :model-value="!!detail" :title="detail?.name" width="min(880px, 92vw)" @close="detail = undefined">
-      <template v-if="detail"><div class="detail-meta"><div v-for="item in detailMeta" :key="item[0]"><span>{{ item[0] }}</span>{{ item[1] }}</div></div><h4>文件内容</h4><div class="document-body">{{ documentBody(detail) }}</div><div v-if="!detail.locked" class="detail-chips"><el-tag v-if="detail.status !== '待抽取'" type="success">场景：{{ detail.scene }}</el-tag><el-tag type="success">二级标签：{{ detailTag }}</el-tag></div><h4>抽出知识单元（{{ detail.locked || detail.status === '待抽取' ? 0 : detail.extractedCount }}）</h4><div v-if="detailUnits.length || detailPreview.length" class="detail-units"><div v-for="unit in detailUnits" :key="unit.id"><el-tag size="small">{{ unit.type }}</el-tag><strong>{{ unit.title }}</strong><p>{{ unit.content }}</p><small>出处：{{ unit.src }} · 适用：{{ unit.scope }} · 有效期至 {{ unit.until }} · 贡献：{{ unit.by }}</small></div><div v-for="unit in detailPreview" :key="unit.id"><el-tag size="small">{{ unit.type }}</el-tag><strong>{{ unit.title }}</strong><p>{{ unit.content }}</p><small>出处：{{ detail.name }} · {{ unit.src }} · 适用：{{ detail.scene }} · {{ detail.lib }}</small></div><small v-if="detailPreview.length">原型展示前 {{ detailPreview.length }} 条，完整 {{ detail.extractedCount }} 条已入库。</small></div><el-empty v-else :description="detail.locked ? '他省材料：目录可见，内容需授权。' : '尚未抽取知识单元，可回到列表点“按模板抽取”。'" :image-size="64" /></template>
+      <template v-if="detail"><div class="detail-meta"><div v-for="item in detailMeta" :key="item[0]"><span>{{ item[0] }}</span>{{ item[1] }}</div></div><h4>文件内容</h4><div class="document-body">{{ documentBody(detail) }}</div><el-button v-if="!mockDocuments && detail.hasFile" :loading="downloading" @click="downloadFile(detail)">下载原文件</el-button><div v-if="!detail.locked" class="detail-chips"><el-tag v-if="detail.status !== '待抽取'" type="success">场景：{{ detail.scene }}</el-tag><el-tag v-if="detailTag" type="success">二级标签：{{ detailTag }}</el-tag></div><h4>抽出知识单元（{{ detail.locked || detail.status === '待抽取' ? 0 : detail.extractedCount }}）</h4><div v-if="detailUnits.length || detailPreview.length" class="detail-units"><div v-for="unit in detailUnits" :key="unit.id"><el-tag size="small">{{ unit.type }}</el-tag><strong>{{ unit.title }}</strong><p>{{ unit.content }}</p><small>出处：{{ unit.src }} · 适用：{{ unit.scope }} · 有效期至 {{ unit.until }} · 贡献：{{ unit.by }}</small></div><div v-for="unit in detailPreview" :key="unit.id"><el-tag size="small">{{ unit.type }}</el-tag><strong>{{ unit.title }}</strong><p>{{ unit.content }}</p><small>出处：{{ detail.name }} · {{ unit.src }} · 适用：{{ detail.scene }} · {{ detail.lib }}</small></div><small v-if="detailPreview.length">{{ mockDocuments ? '原型展示' : '展示' }}前 {{ detailPreview.length }} 条，完整 {{ detail.extractedCount }} 条已入库。</small></div><el-empty v-else :description="detail.locked ? '他省材料：目录可见，内容需授权。' : '尚未抽取知识单元，可回到列表点“按模板抽取”。'" :image-size="64" /></template>
     </el-dialog>
   </div>
 </template>

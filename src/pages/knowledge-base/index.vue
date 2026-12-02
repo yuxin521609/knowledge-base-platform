@@ -70,7 +70,7 @@ refreshOverview()
         </div>
       </div>
       <div class="role-picker">
-        <el-tag type="info" effect="plain">{{ useMock ? "演示数据" : "知识接后端 · 其他模块演示" }}</el-tag>
+        <el-tag type="info" effect="plain">{{ useMock ? "演示数据" : "已连接后端" }}</el-tag>
         <span>当前身份</span>
         <el-select v-if="useMock" v-model="role" style="width: 250px">
           <el-option v-for="item in roles" :key="item.value" :label="item.label" :value="item.value" />

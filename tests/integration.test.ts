@@ -53,3 +53,21 @@ it("真实后端模式只使用后端会话和登录角色", async () => {
     vi.resetModules()
   }
 })
+
+it("子应用会话要求后端令牌和匹配的角色", async () => {
+  vi.stubEnv("VITE_APP_MODE", "micro")
+  vi.stubEnv("VITE_KB_MOCK", "false")
+  vi.resetModules()
+  try {
+    const session = await import("@/auth/session")
+    const { getKnowledgeRole } = await import("@/pages/knowledge-base/role")
+    sessionStorage.setItem("user_info", JSON.stringify({ token: "host-token" }))
+    expect(session.isAuthenticated()).toBe(false)
+    sessionStorage.setItem("user_info", JSON.stringify({ token: "host-token", role: "hq" }))
+    expect(session.isAuthenticated()).toBe(true)
+    expect(getKnowledgeRole()).toBe("hq")
+  } finally {
+    vi.unstubAllEnvs()
+    vi.resetModules()
+  }
+})

@@ -119,7 +119,8 @@ export interface DocumentFilters {
 export interface DocumentView extends KnowledgeDocument {
   locked: boolean
   canExtract: boolean
-  accessStatus?: "none" | "pending" | "granted"
+  hasFile?: boolean
+  accessStatus?: "none" | "pending" | "granted" | "denied"
 }
 
 export interface UploadDocumentInput {
@@ -172,7 +173,7 @@ export interface TodoItem {
   title: string
   category: string
   sourceId: string
-  actions: UnitAction[] | ("grant-access" | "deny-access" | "complete-supplement" | "confirm-supplement" | "confirm-tag" | "merge-tag" | "submit-reply" | "transfer-expert" | "approve-tag" | "keep-tag" | "approve-type" | "reject-type")[]
+  actions: UnitAction[] | ("grant-access" | "deny-access" | "grant-document-access" | "deny-document-access" | "complete-supplement" | "confirm-supplement" | "confirm-tag" | "merge-tag" | "submit-reply" | "transfer-expert" | "approve-tag" | "keep-tag" | "approve-type" | "reject-type")[]
   status: string
   owner: string
   content?: string

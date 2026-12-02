@@ -1,23 +1,21 @@
 import type { AxiosRequestConfig } from "axios"
-import type { CreateUnitInput, DocumentFilters, DocumentView, Factor, KnowledgeDocument, KnowledgeType, OperationsData, QaActionInput, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitActionInput, UnitFilters, UnitPage, UnitView, UploadDocumentInput } from "./types"
+import type { CreateUnitInput, DocumentFilters, DocumentView, Factor, KnowledgeDocument, KnowledgeType, LibrarySummary, OperationsData, QaActionInput, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitActionInput, UnitFilters, UnitPage, UnitView, UploadDocumentInput } from "./types"
 import { request } from "@/http/axios"
 import * as mock from "./mock"
 
-/** 前端目前接通登录和知识查询、新增；其余业务调用仍使用演示数据。 */
+/** 独立开发模式走本地后端；演示与子应用模式仍可使用本地 Mock。 */
 const useMock = import.meta.env.VITE_KB_MOCK !== "false"
-export const mockDocuments = true
+export const mockDocuments = useMock
 
-/** 仅将已实现的接口切到后端，避免未实现接口返回 404。 */
-function call<T>(config: AxiosRequestConfig, local: () => Promise<ApiResponseData<T>>, backendReady = false) {
-  return useMock || !backendReady ? local() : request<ApiResponseData<T>>(config)
+/** Mock 与后端使用相同的业务响应结构。 */
+function call<T>(config: AxiosRequestConfig, local: () => Promise<ApiResponseData<T>>) {
+  return useMock ? local() : request<ApiResponseData<T>>(config)
 }
 
 // 概览、分类和文档模板数据。
-export async function getOverview(role: RoleCode) {
-  const overview = await mock.getOverviewApi(role)
-  if (!useMock) overview.data.unitCount = (await getKnowledgeUnits({ role, page: 1, pageSize: 10 })).data.total
-  return overview
-}
+export const getOverview = (role: RoleCode) => call<{ libraries: LibrarySummary[], unitCount: number, documentCount: number, todoCount: number, scope: string }>(
+  { url: "knowledge/overview", method: "get" }, () => mock.getOverviewApi(role)
+)
 
 export const getSampleQuestions = () => call<string[]>(
   { url: "knowledge/questions/samples", method: "get" }, mock.getQuestionsApi
@@ -58,12 +56,12 @@ export async function getKnowledgeUnits(filters: UnitFilters): Promise<ApiRespon
 }
 
 export const getKnowledgeUnit = (id: string, role: RoleCode) => call<UnitView>(
-  { url: `knowledge/units/${encodeURIComponent(id)}`, method: "get" }, () => mock.getKnowledgeUnitApi(id, role), true
+  { url: `knowledge/units/${encodeURIComponent(id)}`, method: "get" }, () => mock.getKnowledgeUnitApi(id, role)
 )
 
 export const createKnowledgeUnit = (input: CreateUnitInput) => {
   const { role, ...data } = input
-  return call<UnitView>({ url: "knowledge/units", method: "post", data }, () => mock.createKnowledgeUnitApi(input), true)
+  return call<UnitView>({ url: "knowledge/units", method: "post", data }, () => mock.createKnowledgeUnitApi(input))
 }
 
 export const runKnowledgeAction = (input: UnitActionInput) => {
@@ -89,7 +87,13 @@ export const requestDocumentAccess = (id: string, role: RoleCode) => call<string
   { url: `knowledge/documents/${encodeURIComponent(id)}/access-requests`, method: "post" }, () => mock.requestDocumentAccessApi(id, role)
 )
 
-/** 文档上传接口尚未实现，目前沿用演示数据。 */
+/** 省级文档拥有方处理跨省查看申请；sourceId 为“申请角色:文档 ID”。 */
+export function decideDocumentAccess(sourceId: string, granted: boolean, reason?: string) {
+  const [requester, id] = sourceId.split(":", 2)
+  return request<ApiResponseData<string>>({ url: `knowledge/documents/${encodeURIComponent(id)}/access-requests/${encodeURIComponent(requester)}/decision`, method: "post", data: { granted, reason } })
+}
+
+/** 真实模式提交文件内容；Mock 仅保存文件元数据。 */
 export function uploadDocument(input: UploadDocumentInput, file?: File) {
   if (mockDocuments) return mock.uploadDocumentApi(input)
   const form = new FormData()
@@ -98,8 +102,11 @@ export function uploadDocument(input: UploadDocumentInput, file?: File) {
   form.append("type", input.type)
   form.append("scene", input.scene)
   input.tags.forEach(tag => form.append("tags", tag))
-  return request<ApiResponseData<KnowledgeDocument>>({ url: "knowledge/documents", method: "post", data: form, headers: { "Content-Type": "multipart/form-data" } })
+  return request<ApiResponseData<KnowledgeDocument>>({ url: "knowledge/documents", method: "post", data: form })
 }
+
+/** 从后端下载已上传文档的原文件。 */
+export const downloadDocument = (id: string) => request<Blob>({ url: `knowledge/documents/${encodeURIComponent(id)}/file`, method: "get", responseType: "blob" })
 
 export const syncPublishedDocuments = (role: RoleCode) => call<number>(
   { url: "knowledge/documents/sync-published", method: "post" }, () => mock.syncPublishedDocumentsApi(role)

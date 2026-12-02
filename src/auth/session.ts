@@ -3,6 +3,7 @@ export interface HostSession {
   userId?: string
   userName?: string
   token?: string
+  role?: BackendSession["user"]["role"]
   [key: string]: unknown
 }
 
@@ -50,12 +51,18 @@ export function getHostSession(): HostSession | null {
   return null
 }
 
+/** 主应用角色必须与后端授权代码一致，避免页面显示的身份与接口权限不同。 */
+export function getHostRole(): BackendSession["user"]["role"] | null {
+  const role = getHostSession()?.role
+  return role && ["fj", "qz", "md", "cf", "hq", "ex"].includes(role) ? role : null
+}
+
 // 子应用由主应用提供会话；独立站点按环境使用演示或后端登录。
 export const isMicroApp = import.meta.env.VITE_APP_MODE === "micro"
 
 /** 判断当前页面是否已经具备访问知识库的身份。 */
 export function isAuthenticated() {
-  return isMicroApp ? !!getHostSession() : useMock ? !!localStorage.getItem(MOCK_TOKEN_KEY) : !!getBackendSession()
+  return isMicroApp ? !!getAuthToken() && !!getHostRole() : useMock ? !!localStorage.getItem(MOCK_TOKEN_KEY) : !!getBackendSession()
 }
 
 /** 独立站点读取当前令牌；子应用兼容主应用三种常见 Token 字段名。 */

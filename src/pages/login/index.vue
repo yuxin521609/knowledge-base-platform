@@ -35,7 +35,7 @@ async function login() {
     <div class="login-card">
       <h1>用电需求分析知识库</h1>
       <template v-if="isMicroApp">
-        <p>主应用尚未提供登录会话，请先在主应用登录后再打开知识库。</p>
+        <p>主应用尚未提供有效的 token 和 role，请先在主应用登录后再打开知识库。</p>
       </template>
       <template v-else>
         <p>{{ useMock ? "演示登录" : "后端账号登录" }}</p>

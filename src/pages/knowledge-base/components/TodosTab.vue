@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import type { RoleCode, TodoItem, UnitAction } from "../types"
-import { completeSupplement, confirmSupplement, getOperations, getTodos, handleAccess, handleExpertMention, manageTaxonomy, resolveTag, runKnowledgeAction } from "../api"
+import { completeSupplement, confirmSupplement, decideDocumentAccess, getOperations, getTodos, handleAccess, handleExpertMention, manageTaxonomy, resolveTag, runKnowledgeAction } from "../api"
 import { actionLabels } from "../constants"
 
 const props = defineProps<{ role: RoleCode }>()
@@ -39,7 +39,7 @@ const todoLabels: Record<string, string> = {
   "confirm-city": "确认", "revise-return": "去修改", "approve-province": "通过，入省级库", "approve-province-expert": "通过并提请专家认证",
   recognize: "认可", certify: "认证通过", publish: "通过，发布到通用库",
   trial: "先在 2 个同类省试用", "reject-share": "退回，保留本省",
-  "grant-access": "同意授权", "deny-access": "拒绝", "complete-supplement": "提交给提问人确认", "confirm-supplement": "确认并入库", "confirm-tag": "确认为本省标签", "merge-tag": "合并到已有标签", "submit-reply": "提交回复", "transfer-expert": "转给其他专家", "approve-tag": "纳入统一", "keep-tag": "保留本省", "approve-type": "配置模板后上线", "reject-type": "归入现有类型"
+  "grant-access": "同意授权", "deny-access": "拒绝", "grant-document-access": "同意授权", "deny-document-access": "拒绝", "complete-supplement": "提交给提问人确认", "confirm-supplement": "确认并入库", "confirm-tag": "确认为本省标签", "merge-tag": "合并到已有标签", "submit-reply": "提交回复", "transfer-expert": "转给其他专家", "approve-tag": "纳入统一", "keep-tag": "保留本省", "approve-type": "配置模板后上线", "reject-type": "归入现有类型"
 }
 const actionName = (action: string) => todoLabels[action] || actionLabels[action as UnitAction]
 const holdCity = () => ElMessage.info("已保留在本市，可随时提交")
@@ -89,7 +89,7 @@ async function handle(todo: TodoItem, action: string) {
     return
   }
   let reason = ""
-  if (["reject-city", "reject-draft", "reject-share", "deny-access", "certify", "reject-expert"].includes(action)) {
+  if (["reject-city", "reject-draft", "reject-share", "deny-access", "deny-document-access", "certify", "reject-expert"].includes(action)) {
     try {
       reason = (await ElMessageBox.prompt(action === "certify" ? "请填写认证意见或参数区间" : "请填写处理意见或退回原因", actionName(action), { inputValidator: value => !!value.trim() || "处理意见不能为空" })).value
     } catch { return }
@@ -97,6 +97,8 @@ async function handle(todo: TodoItem, action: string) {
   try {
     if (action === "grant-access" || action === "deny-access") {
       await handleAccess({ role: props.role, key: todo.sourceId, granted: action === "grant-access", reason })
+    } else if (action === "grant-document-access" || action === "deny-document-access") {
+      await decideDocumentAccess(todo.sourceId, action === "grant-document-access", reason)
     } else {
       await runKnowledgeAction({ id: todo.sourceId, role: props.role, action: action as UnitAction, reason })
     }
@@ -169,7 +171,7 @@ watch(todos, items => items.forEach(item => { if (item.content && supplementDraf
         <div class="kb-actions">
           <el-button v-if="todo.category === '知识审核'" size="small" @click="emit('openUnit', todo.sourceId)">查看知识</el-button>
           <el-button v-if="todo.category === '共享申请' && todo.actions.some(action => action === 'publish')" size="small" @click="openScope(todo)">共享省份</el-button>
-          <el-button v-for="action in todo.actions" :key="action" size="small" :type="['discard-city', 'reject-city', 'reject-draft', 'reject-expert', 'reject-share', 'deny-access', 'trial'].includes(action) ? 'default' : 'primary'" @click="handle(todo, action)">{{ actionName(action) }}</el-button>
+          <el-button v-for="action in todo.actions" :key="action" size="small" :type="['discard-city', 'reject-city', 'reject-draft', 'reject-expert', 'reject-share', 'deny-access', 'deny-document-access', 'trial'].includes(action) ? 'default' : 'primary'" @click="handle(todo, action)">{{ actionName(action) }}</el-button>
           <el-button v-if="todo.actions.some(action => action === 'submit-province')" size="small" @click="holdCity">暂不提交</el-button>
         </div>
       </div>
