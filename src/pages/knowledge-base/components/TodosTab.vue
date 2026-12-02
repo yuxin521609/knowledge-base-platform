@@ -1,13 +1,16 @@
 <script lang="ts" setup>
-import type { RoleCode, TodoItem, UnitAction } from "../types"
-import { completeSupplement, confirmSupplement, decideDocumentAccess, getOperationList, getTodos, handleAccess, handleExpertMention, manageTaxonomy, resolveTag, runKnowledgeAction } from "../api"
+import type { RoleCode, TodoItem, UnitAction, UnitFilterOptions } from "../types"
+import { completeSupplement, confirmSupplement, decideDocumentAccess, getOperationList, getTodos, getUnitFilterOptions, handleAccess, handleExpertMention, manageTaxonomy, resolveTag, runKnowledgeAction } from "../api"
 import { useInfinitePage } from "../composables/useInfinitePage"
-import { actionLabels } from "../constants"
+import { actionLabels, stageLabel } from "../constants"
 
 const props = defineProps<{ role: RoleCode }>()
 const emit = defineEmits<{ changed: [], openUnit: [id: string] }>()
 const pageRoot = ref<HTMLElement>()
 const { items: todos, total, loading, loadingMore, refresh } = useInfinitePage(pageRoot, async page => (await getTodos(props.role, page)).data)
+const unitStages = ref<UnitFilterOptions["unitStage"]>([])
+const enumsLoaded = ref(false)
+getUnitFilterOptions().then(({ data }) => { unitStages.value = data.unitStage; enumsLoaded.value = true }).catch(error => ElMessage.error((error as Error).message))
 const supplementDraft = reactive<Record<string, string>>({})
 const expertDialog = ref(false)
 const scopeDialog = ref(false)
@@ -171,7 +174,7 @@ watch(todos, items => items.forEach(item => { if (item.content && supplementDraf
     <div v-if="role === 'ex'" class="kb-card expert-profile"><b>专家画像：</b>王教授 · 擅长纺织、外贸、出口订单传导 · 近一年认证 46 条、被 @ 研判 12 次 · 认证知识平均命中率 87%</div>
     <div v-if="todos.length" class="kb-list">
       <div v-for="todo in todos" :key="todo.id" class="kb-card">
-        <div class="kb-card-head"><el-tag type="warning" effect="plain">{{ todo.category }}</el-tag><h3>{{ todo.title }}</h3><el-tag type="info">{{ todo.status }}</el-tag></div>
+        <div class="kb-card-head"><el-tag type="warning" effect="plain">{{ todo.category }}</el-tag><h3>{{ todo.title }}</h3><el-tag v-if="enumsLoaded" type="info">{{ stageLabel(todo.status, unitStages) }}</el-tag></div>
         <div v-if="todo.content && todo.category !== '问答补充'" class="todo-content">{{ todo.content }}</div>
         <div v-else-if="!todo.content" class="kb-muted">来源：{{ todo.owner }}</div>
         <div v-if="todo.note" class="kb-muted supplement-note">{{ todo.category === '问答补充' ? '提问人说明：' : '' }}{{ todo.note }}</div>

@@ -55,21 +55,29 @@ export const manageTaxonomy = (input: TaxonomyActionInput) => call<Record<string
 // 知识单元查询和操作。
 let filterOptionsRequest: Promise<ApiResponseData<UnitFilterOptions>> | undefined
 export function getUnitFilterOptions() {
-  return filterOptionsRequest ||= call<UnitFilterOptions>(
-    { url: "knowledge/units/filter-options", method: "get" },
-    async () => ({ code: 0, data: unitFilterOptions, message: "操作成功" })
-  )
+  if (!filterOptionsRequest) {
+    filterOptionsRequest = call<UnitFilterOptions>(
+      { url: "knowledge/units/filter-options", method: "get" },
+      async () => ({ code: 0, data: unitFilterOptions, message: "操作成功" })
+    ).then((response) => {
+      const options = response.data
+      if (!options?.unitType?.length || !options.libraryScope?.length || !options.qualityLevel?.length || !options.unitSource?.length || !options.unitStage?.length)
+        throw new Error("知识枚举未配置完整")
+      return response
+    }).catch((error) => { filterOptionsRequest = undefined; throw error })
+  }
+  return filterOptionsRequest
 }
 
 export async function getKnowledgeUnits(filters: UnitFilters): Promise<ApiResponseData<UnitPage>> {
   const { role, ...data } = filters
   if (!useMock) return request<ApiResponseData<UnitPage>>({ url: "knowledge/units/list-page", method: "post", data })
-  const selectedType = unitFilterOptions.unitType.find(option => option.code === filters.type)?.label
-  const selectedSource = unitFilterOptions.unitSource.find(option => option.code === filters.source)?.label
+  const selectedType = unitFilterOptions.unitType.find(option => option.code === filters.type)?.storedValue
+  const selectedSource = unitFilterOptions.unitSource.find(option => option.code === filters.source)?.storedValue
   const all = (await mock.getKnowledgeUnitsApi({ ...filters, type: "all", source: filters.source === "all" ? "all" : selectedSource })).data
   const counts: UnitPage["counts"] = {}
   all.forEach(unit => {
-    const code = unitFilterOptions.unitType.find(option => option.label === unit.type)?.code as UnitTypeCode | undefined
+    const code = unitFilterOptions.unitType.find(option => option.storedValue === unit.type)?.code as UnitTypeCode | undefined
     if (code) counts[code] = (counts[code] || 0) + 1
   })
   const filtered = filters.type && filters.type !== "all" ? all.filter(unit => unit.type === selectedType) : all
@@ -90,7 +98,7 @@ export const getKnowledgeUnit = (id: string, role: RoleCode) => call<UnitView>(
 export const createKnowledgeUnit = async (input: Omit<CreateUnitInput, "type"> & { type: UnitTypeCode }) => {
   const { role, ...data } = input
   if (useMock) {
-    const type = unitFilterOptions.unitType.find(option => option.code === input.type)?.label as KnowledgeType | undefined
+    const type = unitFilterOptions.unitType.find(option => option.code === input.type)?.storedValue as KnowledgeType | undefined
     if (!type) throw new Error("知识类型枚举值不存在")
     return mock.createKnowledgeUnitApi({ ...input, type })
   }

@@ -1,8 +1,8 @@
 <script lang="ts" setup>
-import type { RoleCode, UnitAction, UnitTypeCode, UnitView } from "../types"
+import type { RoleCode, UnitAction, UnitFilterOptions, UnitTypeCode, UnitView } from "../types"
 import { useRouter } from "vue-router"
 import { getKnowledgeUnit, getKnowledgeUnits, getUnitFilterOptions, runKnowledgeAction } from "../api"
-import { actionLabels, qualityLabel, qualityLabels, unitFilterOptions } from "../constants"
+import { actionLabels, qualityLabel } from "../constants"
 
 const props = defineProps<{ role: RoleCode, selectedId?: string }>()
 const emit = defineEmits<{ changed: [], openTodos: [] }>()
@@ -24,7 +24,8 @@ const total = ref(0)
 const counts = ref<Partial<Record<UnitTypeCode, number>>>({})
 const currentPage = ref(1)
 const hasMore = ref(false)
-const filterOptions = ref(unitFilterOptions)
+const filterOptions = ref<UnitFilterOptions>({ unitType: [], libraryScope: [], qualityLevel: [], unitSource: [], unitStage: [] })
+const enumsError = ref(false)
 const type = ref("all")
 const lib = ref<"all" | "pub" | "mine" | "other">("all")
 const level = ref("all")
@@ -45,6 +46,8 @@ const keepLocal = ref(true)
 // 知识列表每次从接口获取 10 条，滚动到底部再请求下一批。
 const pageSize = 10
 const countOf = (code: string) => code === "all" ? Object.values(counts.value).reduce((sum, count) => sum + (count || 0), 0) : counts.value[code as UnitTypeCode] || 0
+const typeLabel = (value: string) => filterOptions.value.unitType.find(option => option.storedValue === value)?.label || value
+const sourceLabel = (value: string) => filterOptions.value.unitSource.find(option => option.storedValue === value)?.label || value
 // 审核类动作在卡片审核区展示，其余可执行动作在操作区展示。
 const reviewActions: UnitAction[] = ["approve-province", "approve-province-expert", "reject-city", "certify", "reject-expert", "accept-expert", "return-expert", "publish", "trial", "reject-share"]
 const cardActions = (unit: UnitView) => unit.actions.filter(action => !reviewActions.includes(action) && !["request-access", "discard-city", "reject-draft", "verify", "revise-return"].includes(action))
@@ -53,7 +56,7 @@ const ownLibrary = computed(() => ({ fj: "福建", qz: "福建", md: "蒙东", c
 const libraryOptions = computed(() => filterOptions.value.libraryScope
   .filter(option => option.code !== "mine" || (props.role !== "hq" && props.role !== "ex"))
   .map(option => ({ value: option.code as typeof lib.value, label: option.label })))
-getUnitFilterOptions().then(({ data }) => { filterOptions.value = data }).catch(error => ElMessage.error((error as Error).message))
+getUnitFilterOptions().then(({ data }) => { filterOptions.value = data }).catch((error) => { enumsError.value = true; ElMessage.error((error as Error).message) })
 let scrollHost: HTMLElement | null = null
 let requestId = 0
 
@@ -262,7 +265,7 @@ onBeforeUnmount(() => scrollHost?.removeEventListener("scroll", loadMoreOnScroll
 
 <template>
   <!-- 筛选区、单列知识卡片和共享范围选择由当前 Tab 自行维护。 -->
-  <div ref="pageRoot" v-loading="loading">
+  <div ref="pageRoot" v-loading="loading || (!filterOptions.unitType.length && !enumsError)">
     <div class="kb-toolbar">
       <span class="kb-toolbar-title">知识单元</span>
       <span class="kb-muted">通用库与本省库叠加调用，本地优先 · 当前 {{ total }} 条</span>
@@ -284,13 +287,13 @@ onBeforeUnmount(() => scrollHost?.removeEventListener("scroll", loadMoreOnScroll
       <el-input v-model="keyword" class="unit-search" clearable placeholder="搜索" />
     </div>
 
-    <div v-if="units.length" class="kb-list unit-list">
+    <div v-if="units.length && filterOptions.unitType.length" class="kb-list unit-list">
       <article v-for="unit in units" :key="unit.id" class="kb-card unit-card">
         <div class="unit-main">
           <div class="unit-heading">
-            <span class="unit-type" :data-type="unit.type">{{ unit.type }}</span>
+            <span class="unit-type" :data-type="unit.type">{{ typeLabel(unit.type) }}</span>
             <h3>{{ unit.title }}</h3>
-            <span class="unit-source" :data-source="unit.how || '文档抽取'">{{ unit.how || '文档抽取' }}</span>
+            <span class="unit-source" :data-source="unit.how || '文档抽取'">{{ sourceLabel(unit.how || '文档抽取') }}</span>
             <span class="unit-library" :data-tone="libraryTone(unit)">{{ libraryName(unit) }}</span>
           </div>
           <template v-if="!unit.locked">
@@ -308,7 +311,7 @@ onBeforeUnmount(() => scrollHost?.removeEventListener("scroll", loadMoreOnScroll
         </div>
         <div class="unit-side">
           <div class="unit-quality" :data-level="unit.lv">
-            <span v-for="(label, index) in qualityLabels" :key="label" :class="{ complete: index <= unit.lv }">{{ label }}</span>
+            <span v-for="option in filterOptions.qualityLevel.filter(item => item.code !== 'all')" :key="option.code" :class="{ complete: Number(option.code) <= unit.lv }">{{ option.label }}</span>
           </div>
           <div class="unit-metrics">被引用 <b>{{ unit.cites }}</b> 次 · 命中率 <b>{{ unit.hit }}</b></div>
           <div class="unit-actions">
@@ -339,14 +342,15 @@ onBeforeUnmount(() => scrollHost?.removeEventListener("scroll", loadMoreOnScroll
         <div v-if="shareId === unit.id" class="share-panel">
           <strong>申请全网共享</strong>
           <div class="kb-actions"><span>申请适用范围</span><el-button v-for="item in ['全网', '指定省份']" :key="item" size="small" :type="shareScope === item ? 'primary' : 'default'" @click="item === '全网' ? (shareScope = '全网', shareProvinces = []) : openScope()">{{ item }}</el-button><span v-if="shareScope === '指定省份'" class="selected-provinces">已选省份：{{ shareProvinces.join('、') }}</span></div>
-          <div>后验证据（自动带出）：命中 {{ unit.hit }} · 被引用 {{ unit.cites }} 次 · 质量 {{ qualityLabel(unit.lv) }}</div>
+          <div>后验证据（自动带出）：命中 {{ unit.hit }} · 被引用 {{ unit.cites }} 次 · 质量 {{ qualityLabel(unit.lv, filterOptions.qualityLevel) }}</div>
           <div><el-checkbox v-model="desensitized">已脱敏（去掉企业名称、用户号）</el-checkbox><el-checkbox v-model="keepLocal">保留本省版本，调用时本省仍优先</el-checkbox></div>
           <div class="kb-actions"><el-button size="small" @click="shareId = ''">取消</el-button><el-button size="small" type="primary" @click="submitShare">提交总部审核</el-button></div>
         </div>
       </article>
     </div>
     <div v-if="total > pageSize" class="load-more-hint">{{ loadingMore ? '正在加载…' : hasMore ? '向下滚动加载更多' : '已加载全部' }} · 第 {{ currentPage }} 页 · 已显示 {{ units.length }} / {{ total }} 条</div>
-    <el-empty v-if="!loading && !units.length" description="当前筛选条件下暂无知识单元" />
+    <el-empty v-if="enumsError" description="知识枚举加载失败" />
+    <el-empty v-else-if="!loading && !units.length" description="当前筛选条件下暂无知识单元" />
     <el-dialog v-model="scopeDialog" title="选择共享范围" width="620px"><div class="scope-dialog-body"><span>共享范围</span><div class="kb-actions"><el-button :type="scopeMode === '全网' ? 'primary' : 'default'" @click="scopeMode = '全网'">全网</el-button><el-button :type="scopeMode === '指定省份' ? 'primary' : 'default'" @click="scopeMode = '指定省份'">指定省份</el-button></div><template v-if="scopeMode === '指定省份'"><span>选择省份（可多选）</span><el-checkbox-group v-model="scopeSelection" class="province-choices"><el-checkbox v-for="province in provinces" :key="province" :value="province">{{ province }}</el-checkbox></el-checkbox-group></template><div class="selected-provinces">{{ scopeMode === '全网' ? '全网共享' : scopeSelection.length ? `已选 ${scopeSelection.length} 个省份：${scopeSelection.join('、')}` : '尚未选择省份' }}</div></div><template #footer><el-button @click="scopeDialog = false">取消</el-button><el-button type="primary" @click="confirmScope">确认范围</el-button></template></el-dialog>
   </div>
 </template>

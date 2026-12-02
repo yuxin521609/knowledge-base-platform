@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import type { UnitTypeCode } from "./types"
+import type { UnitFilterOptions, UnitTypeCode } from "./types"
 import { useRoute, useRouter } from "vue-router"
 import { createKnowledgeUnit, getTaxonomy, getUnitFilterOptions } from "./api"
 import { unitFilterOptions } from "./constants"
@@ -12,7 +12,7 @@ const route = useRoute()
 const role = getKnowledgeRole()
 const entry = ref(route.query.mode === "manual" ? "manual" : "")
 const type = ref<UnitTypeCode>(unitFilterOptions.unitType.find(option => option.code === route.query.type || option.label === route.query.type)?.code as UnitTypeCode || "case")
-const typeOptions = ref(unitFilterOptions.unitType.filter(option => option.code !== "all"))
+const typeOptions = ref<UnitFilterOptions["unitType"]>([])
 const values = ref<string[]>([])
 const tags = ref<string[]>(["月度运行分析"])
 const taxonomy = ref<Record<string, string[]>>({})
@@ -66,7 +66,11 @@ const flowNote = role === "qz" || role === "cf"
   : role === "hq" ? "保存后进入通用库" : `保存后入${role === "fj" ? "福建" : "蒙东"}省级库（本单位认可）`
 
 getTaxonomy().then(({ data }) => { taxonomy.value = data })
-getUnitFilterOptions().then(({ data }) => { typeOptions.value = data.unitType.filter(option => option.code !== "all") })
+getUnitFilterOptions().then(({ data }) => {
+  typeOptions.value = data.unitType.filter(option => option.code !== "all")
+  const requested = data.unitType.find(option => option.code === route.query.type || option.label === route.query.type)
+  if (requested) type.value = requested.code as UnitTypeCode
+}).catch(error => ElMessage.error((error as Error).message))
 
 function selectType(value: UnitTypeCode) {
   // 切换类型时清空旧表单，避免把上一类型的字段保存进新类型。
@@ -92,6 +96,7 @@ function showUnconfigured() {
 
 async function save() {
   // 将动态字段整理为“字段名：内容”，提交后返回知识单元列表。
+  if (!typeOptions.value.some(option => option.code === type.value)) { ElMessage.warning("知识类型选项尚未加载"); return }
   const title = type.value === "fact" ? (values.value[3] || values.value[2]) : values.value[0]
   if (!title?.trim()) { ElMessage.warning("请至少填写标题或结论"); return }
   const content = currentFields.value.map((field, index) => values.value[index]?.trim() ? `${field.label}：${values.value[index].trim()}` : "").filter(Boolean).join("\n")

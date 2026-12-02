@@ -54,10 +54,11 @@ export interface UnitFilters {
 }
 
 export interface UnitFilterOptions {
-  unitType: { code: string, label: string }[]
-  libraryScope: { code: string, label: string }[]
-  qualityLevel: { code: string, label: string }[]
-  unitSource: { code: string, label: string }[]
+  unitType: { code: string, label: string, storedValue: string }[]
+  libraryScope: { code: string, label: string, storedValue: string }[]
+  qualityLevel: { code: string, label: string, storedValue: string }[]
+  unitSource: { code: string, label: string, storedValue: string }[]
+  unitStage: { code: string, label: string, storedValue: string }[]
 }
 
 export interface UnitPage {

@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest"
 import { request } from "@/http/axios"
-import { unitFilterOptions } from "@/pages/knowledge-base/constants"
+import { qualityLabel, stageLabel, unitFilterOptions } from "@/pages/knowledge-base/constants"
 
 vi.mock("@/http/axios", () => ({ request: vi.fn().mockResolvedValue({ data: {} }) }))
 
@@ -68,4 +68,12 @@ it("mock 列表也按知识类型和来源枚举值筛选", async () => {
     vi.unstubAllEnvs()
     vi.resetModules()
   }
+})
+
+it("待办中的知识阶段代码显示字典中文，其他业务状态保持原文", () => {
+  expect(stageLabel("s", unitFilterOptions.unitStage)).toBe("总部审核中")
+  expect(stageLabel("c1", unitFilterOptions.unitStage)).toBe("省级审核中")
+  expect(stageLabel("s", [{ code: "s", label: "数据库配置的名称", storedValue: "s" }])).toBe("数据库配置的名称")
+  expect(qualityLabel(2, [{ code: "2", label: "数据库质量名称", storedValue: "2" }])).toBe("数据库质量名称")
+  expect(stageLabel("待审核", unitFilterOptions.unitStage)).toBe("待审核")
 })

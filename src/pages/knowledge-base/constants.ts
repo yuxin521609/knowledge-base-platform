@@ -1,13 +1,14 @@
-import type { QualityLevel, UnitAction, UnitFilterOptions, UnitStage } from "./types"
+import type { QualityLevel, UnitAction, UnitFilterOptions } from "./types"
 
 export const knowledgeTypes = ["事实结论", "因素机理", "分析方法", "问答对", "研判案例"] as const
 export const qualityLabels = ["草稿", "本单位认可", "专家认证", "后验验证"] as const
 
 export const unitFilterOptions: UnitFilterOptions = {
-  unitType: [{ code: "all", label: "全部" }, ...knowledgeTypes.map((label, index) => ({ code: ["fact", "mechanism", "method", "qa", "case"][index], label }))],
-  libraryScope: [{ code: "all", label: "全部" }, { code: "pub", label: "通用库" }, { code: "mine", label: "本省库" }, { code: "other", label: "他省库" }],
-  qualityLevel: [{ code: "all", label: "全部" }, ...qualityLabels.map((label, index) => ({ code: String(index), label }))],
-  unitSource: [{ code: "all", label: "全部" }, { code: "extracted", label: "文档抽取" }, { code: "manual", label: "人工录入" }, { code: "workflow", label: "流程沉淀" }]
+  unitType: [{ code: "all", label: "全部", storedValue: "all" }, ...knowledgeTypes.map((label, index) => ({ code: ["fact", "mechanism", "method", "qa", "case"][index], label, storedValue: label }))],
+  libraryScope: [{ code: "all", label: "全部", storedValue: "all" }, { code: "pub", label: "通用库", storedValue: "pub" }, { code: "mine", label: "本省库", storedValue: "mine" }, { code: "other", label: "他省库", storedValue: "other" }],
+  qualityLevel: [{ code: "all", label: "全部", storedValue: "all" }, ...qualityLabels.map((label, index) => ({ code: String(index), label, storedValue: String(index) }))],
+  unitSource: [{ code: "all", label: "全部", storedValue: "all" }, { code: "extracted", label: "文档抽取", storedValue: "文档抽取" }, { code: "manual", label: "人工录入", storedValue: "人工录入" }, { code: "workflow", label: "流程沉淀", storedValue: "流程沉淀" }],
+  unitStage: [{ code: "c0", label: "地市待确认", storedValue: "c0" }, { code: "c1", label: "省级审核中", storedValue: "c1" }, { code: "p", label: "省级库", storedValue: "p" }, { code: "s", label: "总部审核中", storedValue: "s" }, { code: "g", label: "通用库", storedValue: "g" }]
 }
 
 export const actionLabels: Record<UnitAction, string> = {
@@ -35,11 +36,11 @@ export const actionLabels: Record<UnitAction, string> = {
 }
 
 /** 将内部流程状态转换为页面展示文案。 */
-export function stageLabel(stage: UnitStage) {
-  return ({ c0: "地市待确认", c1: "省级审核中", p: "省级库", s: "总部审核中", g: "通用库" })[stage]
+export function stageLabel(stage: string, options: UnitFilterOptions["unitStage"] = unitFilterOptions.unitStage) {
+  return options.find(option => option.storedValue === stage)?.label || stage
 }
 
 /** 将质量等级转换为页面展示文案。 */
-export function qualityLabel(level: QualityLevel) {
-  return qualityLabels[level]
+export function qualityLabel(level: QualityLevel, options: UnitFilterOptions["qualityLevel"] = unitFilterOptions.qualityLevel) {
+  return options.find(option => option.storedValue === String(level))?.label || String(level)
 }
