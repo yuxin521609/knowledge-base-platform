@@ -116,7 +116,14 @@ test("待办按钮按原型完成省级加急认证、专家反馈和总部试�
   const province = mount(TodosTab, { props: { role: "fj" }, attachTo: document.body })
   await flushPromises()
   const cityTask = province.findAll(".kb-card").find(card => card.text().includes("晋江鞋服企业春节后复工偏慢"))!
+  expect(cityTask.find(".todo-kind").text()).toBe("地市提交")
+  expect(cityTask.find(".todo-kind").classes()).toContain("todo-kind--green")
+  expect(cityTask.find(".todo-main h3").text()).toContain("泉州市：")
+  expect(cityTask.findAll(".todo-actions button").map(button => button.text())).toEqual(["退回地市", "通过并提请专家认证", "通过，入省级库"])
   expect(cityTask.text()).toContain("通过，入省级库")
+  const tagTask = province.findAll(".todo-card").find(card => card.text().includes("鞋服出口"))!
+  expect(tagTask.find(".todo-kind").classes()).toContain("todo-kind--orange")
+  expect(tagTask.findAll(".todo-actions button").map(button => button.text())).toEqual(["合并到已有标签", "确认为本省标签"])
   await cityTask.findAll("button").find(button => button.text() === "通过并提请专家认证")!.trigger("click")
   await flushPromises()
   ;(document.querySelector(".expert-choices button") as HTMLButtonElement).click()
@@ -308,9 +315,8 @@ test("独立上传页面完成抽取、逐条校核和入库", async () => {
 
   await wrapper.findAll("button").find(button => button.text() === "上传并智能抽取")!.trigger("click")
   await flushPromises()
-  expect(wrapper.find(".extract-card").exists()).toBe(true)
-  expect(wrapper.findAll(".extract-progress")).toHaveLength(5)
   await vi.waitFor(() => expect(wrapper.findAll(".candidate-card").length).toBeGreaterThan(0), { timeout: 4000 })
+  expect(wrapper.text()).toContain("当前为演示候选")
   await wrapper.findAll(".candidate-card button").find(button => button.text() === "确认")!.trigger("click")
   await flushPromises()
   await wrapper.findAll("button").find(button => button.text() === "完成入库")!.trigger("click")

@@ -28,22 +28,7 @@ const editingId = ref("")
 const editText = ref("")
 const busy = ref(false)
 const progressIndex = ref(0)
-const extractionStages = [
-  "解析文档结构（段落、表格）",
-  "识别段落：现象 / 原因 / 证据 / 数据",
-  "按九大类因素体系打标签",
-  "与已有知识去重",
-  "生成候选知识单元"
-]
-let progressTimer: number | undefined
-
-function stopProgress() {
-  // 离开页面或结束抽取时清理演示进度定时器。
-  if (progressTimer !== undefined) window.clearInterval(progressTimer)
-  progressTimer = undefined
-}
-
-onBeforeUnmount(stopProgress)
+const extractionStages = ["上传文档", "解析原文并生成候选知识"]
 
 const templates = ref<Record<string, KnowledgeType[]>>({
   "常规报告": ["研判案例", "事实结论"],
@@ -132,23 +117,19 @@ async function start() {
   if (!isMock && !doc.value && !selectedFile.value) { ElMessage.warning("请选择要上传的文件"); return }
   busy.value = true
   step.value = 1
-  progressIndex.value = 0
-  progressTimer = window.setInterval(() => {
-    progressIndex.value = Math.min(progressIndex.value + 1, extractionStages.length - 1)
-  }, 420)
-  const minimumDisplay = new Promise<void>(resolve => window.setTimeout(resolve, 2100))
+  progressIndex.value = doc.value ? 1 : 0
   try {
     if (!doc.value) {
       doc.value = (await uploadDocument({ role, name: fileName.value, size: fileSize.value, type: type.value, scene: scenes.value[0], tags: [...scenes.value, ...tags.value] }, selectedFile.value)).data
     }
+    progressIndex.value = 1
     const extracted = await startExtraction(doc.value.id, role, selectedTypes.value.length ? selectedTypes.value : undefined)
-    await minimumDisplay
     doc.value = extracted.data
     step.value = 2
   } catch (error) {
     step.value = 0
     ElMessage.error((error as Error).message)
-  } finally { stopProgress(); busy.value = false }
+  } finally { busy.value = false }
 }
 
 async function decide(candidate: Candidate, action: "confirm" | "discard" | "undo", content?: string) {
@@ -185,9 +166,9 @@ async function finish() {
     <section v-if="step === 0" class="flow-card">
       <template v-if="doc"><strong>{{ doc.name }}</strong><p class="flow-hint">{{ doc.source }} · {{ doc.lib }}库 · {{ doc.scene }}</p></template>
       <div v-else class="file-picker">
-        <label class="file-plus" title="选择文件">＋<input type="file" accept=".pdf,.doc,.docx,.xls,.xlsx" @change="pickFile"></label>
+        <label class="file-plus" title="选择文件">＋<input type="file" accept=".pdf,.docx,.xls,.xlsx" @change="pickFile"></label>
         <strong>选择文件（Word、PDF、Excel，或领导问答记录）</strong>
-        <label class="file-input">从本地选择文件<input type="file" accept=".pdf,.doc,.docx,.xls,.xlsx" @change="pickFile"></label>
+        <label class="file-input">从本地选择文件<input type="file" accept=".pdf,.docx,.xls,.xlsx" @change="pickFile"></label>
         <span v-if="selectedFile" class="selected-file">已选择：{{ fileName }}</span>
         <p v-if="samples.length" class="flow-hint">原型示例文件</p>
         <div class="choice-list"><el-button v-for="sample in samples" :key="sample.k" :type="fileName === sample.name ? 'primary' : 'default'" round @click="pickSample(sample)">{{ sample.name }}</el-button></div>
@@ -202,7 +183,7 @@ async function finish() {
 
     <section v-else-if="step === 1" class="flow-card extract-card">
       <strong>{{ fileName }}</strong>
-      <p class="flow-hint">正在解析文档、按模板生成候选知识单元…</p>
+      <p class="flow-hint">{{ progressIndex === 0 ? '正在上传文档…' : '正在解析原文并生成待校核候选知识…' }}</p>
       <div v-for="(stage, index) in extractionStages" :key="stage" class="extract-progress">
         <span class="extract-dot" :class="{ done: index < progressIndex, active: index === progressIndex }"></span>
         <span>{{ stage }}{{ index < progressIndex ? ' ✓' : index === progressIndex ? ' …' : '' }}</span>
@@ -211,6 +192,7 @@ async function finish() {
 
     <section v-else-if="doc" class="flow-card review-card">
       <strong>{{ doc.name }}</strong><p class="flow-hint">{{ doc.type }} · {{ doc.lib }}库 · {{ doc.scene }} · {{ doc.size }}</p>
+      <p v-if="doc.extractionMode !== 'ai'" class="flow-hint">当前为演示候选，由预设模板生成，请核对原文后再确认。</p>
       <div class="choice-list"><span>抽取结果：已确认 {{ confirmedCount }} 条 · 待处理 {{ pendingCount }} 条</span></div>
       <div class="candidate-list">
         <article v-for="candidate in doc.candidates" :key="candidate.id" class="candidate-card">

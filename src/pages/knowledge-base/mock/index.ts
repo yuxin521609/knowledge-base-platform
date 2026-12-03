@@ -452,6 +452,7 @@ export function startExtractionApi(id: string, role: RoleCode, selectedTypes?: K
     : defaults
   if (!candidates.length) throw new Error("所选模板没有可抽取的知识类型")
   doc.candidates = candidates.map((item, index) => ({ ...item, id: `${doc.id}-C${index + 1}`, status: "pending" }))
+  doc.extractionMode = "template"
   doc.status = "待逐条校核"
   save()
   return result(structuredClone(doc))

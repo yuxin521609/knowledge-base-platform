@@ -1,16 +1,13 @@
 <script lang="ts" setup>
-import type { RoleCode, TodoItem, UnitAction, UnitFilterOptions } from "../types"
-import { completeSupplement, confirmSupplement, decideDocumentAccess, getOperationList, getTodos, getUnitFilterOptions, handleAccess, handleExpertMention, manageTaxonomy, resolveTag, runKnowledgeAction } from "../api"
+import type { RoleCode, TodoItem, UnitAction } from "../types"
+import { completeSupplement, confirmSupplement, decideDocumentAccess, getOperationList, getTodos, handleAccess, handleExpertMention, manageTaxonomy, resolveTag, runKnowledgeAction } from "../api"
 import { useInfinitePage } from "../composables/useInfinitePage"
-import { actionLabels, stageLabel } from "../constants"
+import { actionLabels } from "../constants"
 
 const props = defineProps<{ role: RoleCode }>()
 const emit = defineEmits<{ changed: [], openUnit: [id: string] }>()
 const pageRoot = ref<HTMLElement>()
 const { items: todos, total, loading, loadingMore, refresh } = useInfinitePage(pageRoot, async page => (await getTodos(props.role, page)).data)
-const unitStages = ref<UnitFilterOptions["unitStage"]>([])
-const enumsLoaded = ref(false)
-getUnitFilterOptions().then(({ data }) => { unitStages.value = data.unitStage; enumsLoaded.value = true }).catch(error => ElMessage.error((error as Error).message))
 const supplementDraft = reactive<Record<string, string>>({})
 const expertDialog = ref(false)
 const scopeDialog = ref(false)
@@ -61,6 +58,65 @@ const todoLabels: Record<string, string> = {
 }
 const actionName = (action: string) => todoLabels[action] || actionLabels[action as UnitAction]
 const holdCity = () => ElMessage.info("已保留在本市，可随时提交")
+
+// 原型按处理阶段标注知识待办，接口仍沿用统一的“知识审核”分类。
+function todoKind(todo: TodoItem) {
+  if (todo.category !== "知识审核") return todo.category
+  const actions: readonly string[] = todo.actions
+  if (actions.includes("approve-province")) return "地市提交"
+  if (actions.includes("recognize")) return "待认可"
+  if (actions.includes("confirm-city")) return "待地市确认"
+  if (actions.includes("submit-province")) return "待提交省级"
+  if (actions.includes("certify")) return "待认证"
+  return todo.category
+}
+
+function todoTitle(todo: TodoItem) {
+  if (todoKind(todo) !== "地市提交") return todo.title
+  const city = todo.owner.split(/\s/)[0].replace(/市$/, "")
+  return city && city !== todo.owner ? `${city}市：${todo.title}` : todo.title
+}
+
+function todoTone(todo: TodoItem) {
+  const kind = todoKind(todo)
+  if (kind === "被 @") return "purple"
+  if (["标签", "文档类型", "授权申请", "文档授权"].includes(kind)) return "orange"
+  if (kind === "工具箱沉淀") return "indigo"
+  if (["地市提交", "共享申请"].includes(kind)) return "green"
+  return "blue"
+}
+
+function todoContent(todo: TodoItem) {
+  if (todo.category === "问答补充") return ""
+  if (todo.content) return todo.content
+  if (todo.category === "授权申请") return "用途：同类问题研判参考。授权后对方可查看和引用，署名保留为本单位。"
+  if (todo.category === "文档授权") return "授权后对方可查看文档内容与原文件。"
+  if (todo.category === "标签") return (todo.actions as readonly string[]).includes("confirm-tag") ? "确认后全省可选。" : "审核后可纳入统一分类体系。"
+  return ""
+}
+
+function todoMeta(todo: TodoItem) {
+  if (todo.note) return `${todo.category === "问答补充" ? "提问人说明：" : ""}${todo.note}`
+  if (todo.category === "授权申请" || todo.category === "文档授权") return "跨省：目录默认可见，内容按条授权"
+  if (todo.category === "知识审核") return `贡献：${todo.owner}`
+  return ""
+}
+
+// 原型将辅助和退回操作排在左侧，主要确认操作排在最右侧。
+const primaryActions = ["approve-province", "recognize", "confirm-tag", "grant-access", "grant-document-access", "publish", "certify", "submit-reply", "confirm-supplement", "complete-supplement", "approve-tag", "approve-type", "accept-expert", "confirm-city", "submit-province"]
+const rejectActions = ["discard-city", "reject-city", "reject-draft", "reject-expert", "return-expert", "reject-share", "deny-access", "deny-document-access", "keep-tag", "reject-type"]
+function secondaryActions(todo: TodoItem) {
+  return todo.actions.filter(action => !primaryActions.includes(action)).sort((left, right) => Number(rejectActions.includes(right)) - Number(rejectActions.includes(left)))
+}
+
+const todoDescription = computed(() => ({
+  fj: "审核地市提交（通过入省级库 / 退回地市并附意见）、认可本省自动抽取的知识、确认地市新建的标签、处理他省查看申请。后验验证的知识在“知识单元”里申请全网共享。",
+  md: "审核地市提交（通过入省级库 / 退回地市并附意见）、认可本省自动抽取的知识、确认地市新建的标签、处理他省查看申请。后验验证的知识在“知识单元”里申请全网共享。",
+  qz: "本市上传或报告自动抽取的知识，先由地市确认，再提交省公司审核；省级通过才进入省级库，全省可调用。退回的会带审核意见。",
+  cf: "本市上传或报告自动抽取的知识，先由地市确认，再提交省公司审核；省级通过才进入省级库，全省可调用。退回的会带审核意见。",
+  hq: "省级知识后验验证后申请升级：总部核查去重、口径、适用范围，可直接发布、按共享省份发布或退回。另处理标签纳入、文档类型新增申请。",
+  ex: "柔性专家不用常驻：认证推给你的知识、对不确定的因素给出区间、被 @ 参与研判。你的认证记录和命中率形成专家画像。"
+})[props.role])
 
 async function handle(todo: TodoItem, action: string) {
   // 按待办动作分派到对应业务接口；需要补充信息的动作先打开选择或输入界面。
@@ -170,23 +226,27 @@ watch(todos, items => items.forEach(item => { if (item.content && supplementDraf
 <template>
   <!-- 待办卡片根据业务动作展示对应输入项和处理按钮。 -->
   <div ref="pageRoot" v-loading="loading">
-    <div class="kb-toolbar"><span class="kb-toolbar-title">{{ role === 'ex' ? '专家工作台' : role === 'hq' ? '总部审核' : role === 'fj' || role === 'md' ? '省级审核' : '我的待办' }}</span><span class="kb-muted">{{ role === 'ex' ? '认证推给你的知识、回复被 @ 的研判问题' : '当前身份对应的确认、审核、认证和授权任务' }}</span></div>
+    <div class="kb-toolbar todo-toolbar"><span class="kb-toolbar-title">{{ role === 'ex' ? '专家工作台' : role === 'hq' ? '总部审核' : role === 'fj' || role === 'md' ? '省级审核' : '地市确认与提交' }}</span></div>
+    <p class="todo-description">{{ todoDescription }}</p>
     <div v-if="role === 'ex'" class="kb-card expert-profile"><b>专家画像：</b>王教授 · 擅长纺织、外贸、出口订单传导 · 近一年认证 46 条、被 @ 研判 12 次 · 认证知识平均命中率 87%</div>
-    <div v-if="todos.length" class="kb-list">
-      <div v-for="todo in todos" :key="todo.id" class="kb-card">
-        <div class="kb-card-head"><el-tag type="warning" effect="plain">{{ todo.category }}</el-tag><h3>{{ todo.title }}</h3><el-tag v-if="enumsLoaded" type="info">{{ stageLabel(todo.status, unitStages) }}</el-tag></div>
-        <div v-if="todo.content && todo.category !== '问答补充'" class="todo-content">{{ todo.content }}</div>
-        <div v-else-if="!todo.content" class="kb-muted">来源：{{ todo.owner }}</div>
-        <div v-if="todo.note" class="kb-muted supplement-note">{{ todo.category === '问答补充' ? '提问人说明：' : '' }}{{ todo.note }}</div>
-        <div v-if="todo.checks?.length" class="todo-checks"><span v-for="check in todo.checks" :key="check">✓ {{ check }}</span></div>
-        <el-input v-if="todo.category === '被 @' && todo.actions.length" v-model="expertReply" type="textarea" :rows="4" placeholder="请填写回复内容" class="supplement-input" />
-        <el-input v-if="todo.category === '问答补充'" v-model="supplementDraft[todo.id]" type="textarea" :rows="3" :placeholder="todo.content ? '核对补充回答，可修改后确认入库' : '写出答复要点和依据'" class="supplement-input" />
-        <div class="kb-actions">
-          <el-button v-if="['知识审核', '专家认证复核', '退回修改'].includes(todo.category)" size="small" @click="emit('openUnit', todo.sourceId)">查看知识</el-button>
-          <el-button v-if="todo.category === '共享申请' && todo.actions.some(action => action === 'publish')" size="small" @click="openScope(todo)">共享省份</el-button>
-          <el-button v-for="action in todo.actions" :key="action" size="small" :type="['discard-city', 'reject-city', 'reject-draft', 'reject-expert', 'return-expert', 'reject-share', 'deny-access', 'deny-document-access', 'trial'].includes(action) ? 'default' : 'primary'" @click="handle(todo, action)">{{ actionName(action) }}</el-button>
-          <el-button v-if="todo.actions.some(action => action === 'submit-province')" size="small" @click="holdCity">暂不提交</el-button>
+    <div v-if="todos.length" class="kb-list todo-list">
+      <div v-for="todo in todos" :key="todo.id" class="kb-card todo-card">
+        <span class="todo-kind" :class="`todo-kind--${todoTone(todo)}`">{{ todoKind(todo) }}</span>
+        <div class="todo-main">
+          <h3>{{ todoTitle(todo) }}</h3>
+          <div v-if="todoContent(todo)" class="todo-content">{{ todoContent(todo) }}</div>
+          <div v-if="todoMeta(todo)" class="todo-meta">{{ todoMeta(todo) }}</div>
+          <div v-if="todo.checks?.length" class="todo-checks"><span v-for="check in todo.checks" :key="check" :class="{ 'todo-check--warning': check.startsWith('!') }">{{ check.startsWith('✓') || check.startsWith('!') ? '' : '✓ ' }}{{ check }}</span></div>
+          <el-input v-if="todo.category === '被 @' && todo.actions.length" v-model="expertReply" type="textarea" :rows="4" placeholder="请填写回复内容" class="supplement-input" />
+          <el-input v-if="todo.category === '问答补充'" v-model="supplementDraft[todo.id]" type="textarea" :rows="3" :placeholder="todo.content ? '核对补充回答，可修改后确认入库' : '写出答复要点和依据'" class="supplement-input" />
         </div>
+        <div v-if="todo.actions.length" class="todo-actions">
+          <el-button v-if="todo.actions.some(action => action === 'submit-province')" size="small" @click="holdCity">暂不提交</el-button>
+          <el-button v-for="action in secondaryActions(todo)" :key="action" size="small" @click="handle(todo, action)">{{ actionName(action) }}</el-button>
+          <el-button v-if="todo.category === '共享申请' && todo.actions.some(action => action === 'publish')" size="small" @click="openScope(todo)">共享省份</el-button>
+          <el-button v-for="action in todo.actions.filter(action => primaryActions.includes(action))" :key="action" size="small" type="primary" @click="handle(todo, action)">{{ actionName(action) }}</el-button>
+        </div>
+        <span v-else class="todo-done">{{ todo.status }}</span>
       </div>
     </div>
     <el-empty v-else description="当前身份暂无待办" />
@@ -198,10 +258,31 @@ watch(todos, items => items.forEach(item => { if (item.content && supplementDraf
 </template>
 
 <style scoped>
-.supplement-input { margin-top: 12px; }
-.supplement-note { margin-top: 8px; }
-.todo-content { margin-top: 6px; color: #3a4655; font-size: 13px; line-height: 1.7; }
+.todo-toolbar { margin-bottom: 2px; }
+.todo-description { margin: 0 0 18px; color: #56616f; font-size: 13px; line-height: 1.7; }
+.todo-list { align-content: start; grid-auto-rows: max-content; }
+.todo-card { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; align-items: start; gap: 12px; padding: 14px 16px; box-shadow: none; }
+.todo-kind { flex: none; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.todo-kind--blue { background: #e8eef9; color: #163b94; }
+.todo-kind--green { background: #e6f4f1; color: #0f5c44; }
+.todo-kind--orange { background: #fff4e5; color: #9a3412; }
+.todo-kind--indigo { background: #eaf0ff; color: #3b3f9e; }
+.todo-kind--purple { background: #f3eefb; color: #5b2e9c; }
+.todo-main { min-width: 0; }
+.todo-main h3 { font-size: 15px; line-height: 1.55; }
+.todo-content { margin-top: 4px; color: #3a4655; font-size: 13px; line-height: 1.7; }
+.todo-meta { margin-top: 4px; color: #56616f; font-size: 12px; line-height: 1.6; }
 .todo-checks { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; color: #1b6b36; font-size: 12px; }
+.todo-check--warning { color: #9a3412; }
+.todo-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.todo-actions :deep(.kb-button) { margin: 0; }
+.todo-actions :deep(.kb-button--primary) { background: #1f4fc4; border-color: #1f4fc4; }
+.todo-done { color: #1b6b36; font-size: 12px; font-weight: 600; }
+@media (max-width: 900px) {
+  .todo-card { grid-template-columns: max-content minmax(0, 1fr); }
+  .todo-actions, .todo-done { grid-column: 2; justify-content: flex-start; }
+}
+.supplement-input { margin-top: 8px; }
 .expert-profile { margin-bottom: 12px; font-size: 13px; line-height: 1.7; }
 .expert-picker-body { display: flex; flex-direction: column; gap: 12px; max-height: 64vh; overflow-y: auto; }
 .expert-section-title { margin-bottom: 8px; color: #56616f; font-size: 13px; }
