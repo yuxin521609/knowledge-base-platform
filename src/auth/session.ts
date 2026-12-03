@@ -9,7 +9,7 @@ export interface HostSession {
 
 export interface BackendSession {
   token: string
-  user: { id: string, username: string, role: "fj" | "qz" | "md" | "cf" | "hq" | "ex" }
+  user: { id: string, username: string, role: "fj" | "qz" | "md" | "cf" | "hq" | "ex" | "province" | "city", organizationCode?: string, organizationName?: string, provinceCode?: string, provinceName?: string, cityCode?: string, cityName?: string }
 }
 
 // 主应用约定的会话键。字段结构不确定时，按顺序尝试两个键。
@@ -54,7 +54,7 @@ export function getHostSession(): HostSession | null {
 /** 主应用角色必须与后端授权代码一致，避免页面显示的身份与接口权限不同。 */
 export function getHostRole(): BackendSession["user"]["role"] | null {
   const role = getHostSession()?.role
-  return role && ["fj", "qz", "md", "cf", "hq", "ex"].includes(role) ? role : null
+  return role && ["fj", "qz", "md", "cf", "hq", "ex", "province", "city"].includes(role) ? role : null
 }
 
 // 子应用由主应用提供会话；独立站点按环境使用演示或后端登录。

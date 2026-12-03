@@ -3,6 +3,7 @@ import type { RoleCode, UnitAction, UnitFilterOptions, UnitTypeCode, UnitView } 
 import { useRouter } from "vue-router"
 import { getKnowledgeUnit, getKnowledgeUnits, getUnitFilterOptions, runKnowledgeAction } from "../api"
 import { actionLabels, qualityLabel } from "../constants"
+import { getOwnRegion } from "../role"
 
 const props = defineProps<{ role: RoleCode, selectedId?: string }>()
 const emit = defineEmits<{ changed: [], openTodos: [] }>()
@@ -52,7 +53,7 @@ const sourceLabel = (value: string) => filterOptions.value.unitSource.find(optio
 const reviewActions: UnitAction[] = ["approve-province", "approve-province-expert", "reject-city", "certify", "reject-expert", "accept-expert", "return-expert", "publish", "trial", "reject-share"]
 const cardActions = (unit: UnitView) => unit.actions.filter(action => !reviewActions.includes(action) && !["request-access", "discard-city", "reject-draft", "verify", "revise-return"].includes(action))
 const hasReview = (unit: UnitView) => unit.actions.some(action => reviewActions.includes(action))
-const ownLibrary = computed(() => ({ fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" })[props.role])
+const ownLibrary = computed(() => getOwnRegion()?.provinceName || ({ fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" })[props.role])
 const libraryOptions = computed(() => filterOptions.value.libraryScope
   .filter(option => option.code !== "mine" || (props.role !== "hq" && props.role !== "ex"))
   .map(option => ({ value: option.code as typeof lib.value, label: option.label })))

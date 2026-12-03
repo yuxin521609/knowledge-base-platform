@@ -3,7 +3,7 @@ import type { RoleCode } from "./types"
 import { useRoute, useRouter } from "vue-router"
 import { isMicroApp, mockLogout } from "@/auth/session"
 import { getOverview } from "./api"
-import { getKnowledgeRole, roles } from "./role"
+import { getKnowledgeRole, getOwnRegion, roles } from "./role"
 import DocumentsTab from "./components/DocumentsTab.vue"
 import OperationsTab from "./components/OperationsTab.vue"
 import QaTab from "./components/QaTab.vue"
@@ -17,7 +17,12 @@ const route = useRoute()
 const router = useRouter()
 const useMock = import.meta.env.VITE_KB_MOCK !== "false"
 const role = ref<RoleCode>(getKnowledgeRole())
-const roleLabel = computed(() => roles.find(item => item.value === role.value)?.label || "当前用户")
+const roleLabel = computed(() => {
+  const region = getOwnRegion()
+  if (!region?.organizationName) return roles.find(item => item.value === role.value)?.label || "当前用户"
+  const level = role.value === "hq" ? "总部" : role.value === "ex" ? "专家" : region.cityName ? "地市" : "省级"
+  return `${region.organizationName} · ${level}`
+})
 const tabs = ["qa", "units", "documents", "todos", "operations"]
 const defaultTab = useMock ? "qa" : "units"
 const activeTab = ref(typeof route.query.tab === "string" && tabs.includes(route.query.tab) ? route.query.tab : defaultTab)

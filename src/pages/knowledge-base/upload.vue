@@ -3,7 +3,7 @@ import type { Candidate, KnowledgeDocument, KnowledgeType, SampleFile } from "./
 import { useRoute, useRouter } from "vue-router"
 import { completeExtraction, getDocument, getDocumentTypeTemplates, getSampleFiles, getTaxonomy, mockDocuments, reviewCandidate, startExtraction, uploadDocument } from "./api"
 import { knowledgeTypes } from "./constants"
-import { getKnowledgeRole } from "./role"
+import { getKnowledgeRole, getOwnRegion } from "./role"
 
 defineOptions({ name: "KnowledgeBaseUpload" })
 
@@ -44,7 +44,9 @@ function goBack() {
   return router.push(fromNew ? "/knowledge-base/new" : { path: "/knowledge-base", query: { tab: "documents" } })
 }
 
-const currentRole = ({ fj: "福建省级库", qz: "泉州市 → 福建省级库", md: "蒙东省级库", cf: "赤峰市 → 蒙东省级库", hq: "通用库（总部）", ex: "通用库（专家贡献需总部确认）" })[role]
+const currentRole = getOwnRegion()?.provinceName
+  ? `${getOwnRegion()?.cityName ? `${getOwnRegion()?.cityName}市 → ` : ""}${getOwnRegion()?.provinceName}省级库`
+  : ({ fj: "福建省级库", qz: "泉州市 → 福建省级库", md: "蒙东省级库", cf: "赤峰市 → 蒙东省级库", hq: "通用库（总部）", ex: "通用库（专家贡献需总部确认）" })[role]
 const confirmedCount = computed(() => doc.value?.candidates.filter(item => item.status === "confirmed").length || 0)
 const pendingCount = computed(() => doc.value?.candidates.filter(item => item.status === "pending").length || 0)
 

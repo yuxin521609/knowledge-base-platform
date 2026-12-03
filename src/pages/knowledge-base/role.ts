@@ -1,5 +1,5 @@
 import type { RoleCode } from "./types"
-import { getBackendSession, getHostRole, isMicroApp } from "@/auth/session"
+import { getBackendSession, getHostRole, getHostSession, isMicroApp } from "@/auth/session"
 
 export const roles: { value: RoleCode, label: string }[] = [
   { value: "fj", label: "福建省公司 · 分析专责" },
@@ -12,8 +12,22 @@ export const roles: { value: RoleCode, label: string }[] = [
 
 /** 真实后端使用登录用户角色；演示模式沿用手动选择的身份。 */
 export function getKnowledgeRole(): RoleCode {
-  if (isMicroApp) return getHostRole() || "fj"
-  if (!isMicroApp && import.meta.env.VITE_KB_MOCK === "false") return getBackendSession()?.user.role || "fj"
+  const backendRole = isMicroApp ? getHostRole() : import.meta.env.VITE_KB_MOCK === "false" ? getBackendSession()?.user.role : undefined
+  if (backendRole) return backendRole === "province" ? "fj" : backendRole === "city" ? "qz" : backendRole
   const saved = localStorage.getItem("kb-demo-role")
   return roles.some(item => item.value === saved) ? saved as RoleCode : "fj"
+}
+
+export function getOwnRegion() {
+  if (!isMicroApp) {
+    if (import.meta.env.VITE_KB_MOCK !== "false") return null
+    const user = getBackendSession()?.user
+    return user ? { ...user, provinceName: user.role === "hq" || user.role === "ex" ? undefined : user.provinceName } : null
+  }
+  const session = getHostSession()
+  return session ? {
+    organizationName: typeof session.organizationName === "string" ? session.organizationName : undefined,
+    provinceName: session.role !== "hq" && session.role !== "ex" && typeof session.provinceName === "string" ? session.provinceName : undefined,
+    cityName: typeof session.cityName === "string" ? session.cityName : undefined
+  } : null
 }

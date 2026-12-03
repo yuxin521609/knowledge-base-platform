@@ -3,6 +3,7 @@ import type { DocumentView, RoleCode, UnitView } from "../types"
 import { useRouter } from "vue-router"
 import { downloadDocument, getDocumentKnowledgeUnits, getDocuments, getTaxonomy, mockDocuments, requestDocumentAccess, syncPublishedDocuments } from "../api"
 import { useInfinitePage } from "../composables/useInfinitePage"
+import { getOwnRegion } from "../role"
 
 const props = defineProps<{ role: RoleCode, initialSource?: string }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -40,7 +41,7 @@ const taxonomy = ref<Record<string, string[]>>({})
 const filters = reactive({ lib: "all" as "all" | "pub" | "mine" | "other", type: "all", source: props.initialSource || "all" })
 const { items: docs, total, loading, loadingMore, refresh } = useInfinitePage(pageRoot, async page =>
   (await getDocuments({ role: props.role, ...filters, keyword: search.value, page, pageSize: 10 })).data)
-const ownLibrary = computed(() => ({ fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" })[props.role])
+const ownLibrary = computed(() => getOwnRegion()?.provinceName || ({ fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" })[props.role])
 const libraryOptions = computed<{ value: typeof filters.lib, label: string }[]>(() => [
   { value: "all", label: "全部" }, { value: "pub", label: "通用库" },
   ...(props.role === "hq" || props.role === "ex" ? [] : [{ value: "mine" as const, label: "本省库" }]),
@@ -172,12 +173,12 @@ watch(() => props.initialSource, source => { filters.source = source || "all" })
       <el-table-column label="场景" min-width="110"><template #default="scope">{{ scope.row.status === '待抽取' ? '' : scope.row.scene }}</template></el-table-column>
       <el-table-column label="上传人" min-width="150" show-overflow-tooltip><template #default="scope">{{ uploader(scope.row as DocumentView) }}</template></el-table-column>
       <el-table-column label="上传时间" width="118"><template #default="scope">{{ uploadedAt(scope.row as DocumentView) }}</template></el-table-column>
-      <el-table-column prop="extractedCount" label="抽出知识单元" width="125" align="right" />
+      <el-table-column prop="extractedCount" label="抽出知识单元" width="125" />
       <el-table-column label="状态" width="118"><template #default="scope"><span class="document-status" :data-status="scope.row.locked ? 'locked' : scope.row.status">{{ scope.row.locked ? '需授权' : scope.row.accessStatus === 'granted' ? '已授权' : scope.row.status }}</span></template></el-table-column>
       <el-table-column label="操作" width="120" fixed="right"><template #default="scope"><el-button v-if="scope.row.canExtract" size="small" :type="scope.row.status === '待抽取' ? 'primary' : 'default'" @click="router.push({ path: '/knowledge-base/upload', query: { documentId: scope.row.id } })">{{ scope.row.status === '待逐条校核' ? '继续校核' : scope.row.status === '待抽取' ? '按模板抽取' : '重新抽取' }}</el-button><el-button v-else-if="scope.row.lib !== ownLibrary && scope.row.lib !== '通用库' && role !== 'hq' && role !== 'ex'" size="small" :disabled="scope.row.accessStatus === 'pending'" @click="requestAccess(scope.row as DocumentView)">{{ scope.row.accessStatus === 'pending' ? '待审核' : scope.row.accessStatus === 'granted' ? '查看' : '申请授权' }}</el-button></template></el-table-column>
     </el-table>
     <div class="kb-muted" style="padding: 12px 0; text-align: center">{{ loadingMore ? '正在加载…' : `已加载 ${docs.length} / ${total} 份文档` }}</div>
-    <el-dialog :model-value="!!detail" :title="detail?.name" width="min(880px, 92vw)" @close="detail = undefined">
+    <el-dialog :model-value="!!detail" :title="detail?.name" class="document-detail-dialog" width="min(880px, 92vw)" append-to-body align-center @close="detail = undefined">
       <template v-if="detail"><div class="detail-meta"><div v-for="item in detailMeta" :key="item[0]"><span>{{ item[0] }}</span>{{ item[1] }}</div></div><h4>文件内容</h4><div class="document-body">{{ documentBody(detail) }}</div><el-button v-if="!mockDocuments && detail.hasFile" :loading="downloading" @click="downloadFile(detail)">下载原文件</el-button><div v-if="!detail.locked" class="detail-chips"><el-tag v-if="detail.status !== '待抽取'" type="success">场景：{{ detail.scene }}</el-tag><el-tag v-if="detailTag" type="success">二级标签：{{ detailTag }}</el-tag></div><h4>抽出知识单元（{{ detail.locked || detail.status === '待抽取' ? 0 : detail.extractedCount }}）</h4><div v-if="detailUnits.length || detailPreview.length" class="detail-units"><div v-for="unit in detailUnits" :key="unit.id"><el-tag size="small">{{ unit.type }}</el-tag><strong>{{ unit.title }}</strong><p>{{ unit.content }}</p><small>出处：{{ unit.src }} · 适用：{{ unit.scope }} · 有效期至 {{ unit.until }} · 贡献：{{ unit.by }}</small></div><div v-for="unit in detailPreview" :key="unit.id"><el-tag size="small">{{ unit.type }}</el-tag><strong>{{ unit.title }}</strong><p>{{ unit.content }}</p><small>出处：{{ detail.name }} · {{ unit.src }} · 适用：{{ detail.scene }} · {{ detail.lib }}</small></div><small v-if="detailPreview.length">{{ mockDocuments ? '原型展示' : '展示' }}前 {{ detailPreview.length }} 条，完整 {{ detail.extractedCount }} 条已入库。</small></div><el-empty v-else :description="detail.locked ? '他省材料：目录可见，内容需授权。' : '尚未抽取知识单元，可回到列表点“按模板抽取”。'" :image-size="64" /></template>
     </el-dialog>
   </div>
@@ -199,8 +200,8 @@ watch(() => props.initialSource, source => { filters.source = source || "all" })
   font-size: 12px;
   line-height: 1.7;
 }
-.outcome-banner > div { flex: 1 1 520px; }
-.banner-actions { display: flex; gap: 8px; }
+.outcome-banner > div:first-child { flex: 1 1 520px; }
+.banner-actions { display: flex; flex: 0 0 auto; gap: 8px; margin-left: auto; }
 .banner-actions :deep(.kb-button) { margin: 0; }
 .document-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 .document-stat { padding: 14px 16px; border: 1px solid var(--kb-line); border-radius: 12px; background: #fff; }
@@ -258,6 +259,19 @@ watch(() => props.initialSource, source => { filters.source = source || "all" })
 .detail-units strong { margin-left: 8px; font-size: 14px; }
 .detail-units p { white-space: pre-line; font-size: 13px; }
 .detail-units small { color: var(--kb-muted); }
+
+:global(.document-detail-dialog) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+  overflow: hidden;
+}
+:global(.document-detail-dialog .kb-dialog__body) {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 
 @media (max-width: 900px) {
   .document-stats { grid-template-columns: 1fr; }

@@ -3,7 +3,7 @@ import type { UnitFilterOptions, UnitTypeCode } from "./types"
 import { useRoute, useRouter } from "vue-router"
 import { createKnowledgeUnit, getTaxonomy, getUnitFilterOptions } from "./api"
 import { unitFilterOptions } from "./constants"
-import { getKnowledgeRole } from "./role"
+import { getKnowledgeRole, getOwnRegion } from "./role"
 
 defineOptions({ name: "KnowledgeBaseNew" })
 
@@ -62,8 +62,8 @@ const hints: Partial<Record<UnitTypeCode, string>> = {
 const currentFields = computed(() => fields[type.value] || [])
 const backToUnits = () => router.push({ path: "/knowledge-base", query: { tab: "units" } })
 const flowNote = role === "qz" || role === "cf"
-  ? `保存后：地市确认 → 提交${role === "qz" ? "福建" : "蒙东"}省审核`
-  : role === "hq" ? "保存后进入通用库" : `保存后入${role === "fj" ? "福建" : "蒙东"}省级库（本单位认可）`
+  ? `保存后：地市确认 → 提交${getOwnRegion()?.provinceName || (role === "qz" ? "福建" : "蒙东")}省审核`
+  : role === "hq" ? "保存后进入通用库" : `保存后入${getOwnRegion()?.provinceName || (role === "fj" ? "福建" : "蒙东")}省级库（本单位认可）`
 
 getTaxonomy().then(({ data }) => { taxonomy.value = data })
 getUnitFilterOptions().then(({ data }) => {
