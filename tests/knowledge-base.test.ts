@@ -16,14 +16,20 @@ beforeAll(() => {
   sessionStorage.removeItem("knowledge-base-mock-sync-result")
 })
 
-test("知识库页面显示五个业务 Tab 和原型示例问题", async () => {
+test("Mock 模式保留五个 Tab，问答和运营显示暂未开发", async () => {
   const { default: KnowledgeBase } = await import("../src/pages/knowledge-base/index.vue")
   const router = testRouter()
   await router.push("/knowledge-base")
   const wrapper = mount(KnowledgeBase, { global: { plugins: [router] } })
   await flushPromises()
   for (const label of ["智能问答", "知识", "文档库", "待办", "运营"]) expect(wrapper.text()).toContain(label)
-  expect(wrapper.text()).toContain("福建10月用电增速为什么回落")
+  expect(wrapper.findAll(".tab-placeholder")).toHaveLength(0)
+  await router.push("/knowledge-base?tab=qa")
+  await flushPromises()
+  expect(wrapper.findAll(".tab-placeholder")).toHaveLength(1)
+  await router.push("/knowledge-base?tab=operations")
+  await flushPromises()
+  expect(wrapper.findAll(".tab-placeholder")).toHaveLength(2)
   wrapper.unmount()
 }, 30000)
 

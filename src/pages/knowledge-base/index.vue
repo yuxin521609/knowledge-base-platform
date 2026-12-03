@@ -24,7 +24,7 @@ const roleLabel = computed(() => {
   return `${region.organizationName} · ${level}`
 })
 const tabs = ["qa", "units", "documents", "todos", "operations"]
-const defaultTab = useMock ? "qa" : "units"
+const defaultTab = "units"
 const activeTab = ref(typeof route.query.tab === "string" && tabs.includes(route.query.tab) ? route.query.tab : defaultTab)
 const selectedUnitId = ref("")
 const overview = ref<Awaited<ReturnType<typeof getOverview>>["data"]>()
@@ -88,7 +88,8 @@ refreshOverview()
     <el-card shadow="never" class="tabs-card">
       <el-tabs v-model="activeTab" class="business-tabs" @tab-change="tab => switchTab(String(tab))">
         <el-tab-pane label="智能问答" name="qa" lazy>
-          <QaTab v-if="activeTab === 'qa'" :key="role" :role="role" @changed="refreshOverview" />
+          <div v-if="useMock" class="tab-placeholder">暂未开发</div>
+          <QaTab v-else-if="activeTab === 'qa'" :key="role" :role="role" @changed="refreshOverview" />
         </el-tab-pane>
         <el-tab-pane label="知识" name="units" lazy>
           <UnitsTab v-if="activeTab === 'units'" :key="role" :role="role" :selected-id="selectedUnitId" @changed="refreshOverview" @open-todos="switchTab('todos')" />
@@ -101,7 +102,8 @@ refreshOverview()
           <TodosTab v-if="activeTab === 'todos'" :key="role" :role="role" @open-unit="openUnit" @changed="refreshOverview" />
         </el-tab-pane>
         <el-tab-pane label="运营" name="operations" lazy>
-          <OperationsTab v-if="activeTab === 'operations'" :key="role" :role="role" @changed="refreshOverview" @open-todos="switchTab('todos')" />
+          <div v-if="useMock" class="tab-placeholder">暂未开发</div>
+          <OperationsTab v-else-if="activeTab === 'operations'" :key="role" :role="role" @changed="refreshOverview" @open-todos="switchTab('todos')" />
         </el-tab-pane>
       </el-tabs>
     </el-card>
@@ -216,6 +218,14 @@ refreshOverview()
   .business-tabs :deep(.kb-tabs__item) { height: 46px; color: #526581; font-size: 15px; }
   .business-tabs :deep(.kb-tabs__item.is-active) { color: #2455c8; font-weight: 700; }
   .business-tabs :deep(.kb-tabs__active-bar) { height: 3px; border-radius: 3px; }
+}
+
+.tab-placeholder {
+  display: grid;
+  min-height: 320px;
+  place-items: center;
+  color: #5f718b;
+  font-size: 16px;
 }
 
 @media (max-width: 900px) {
