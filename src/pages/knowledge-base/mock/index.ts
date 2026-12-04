@@ -1,4 +1,5 @@
 import type { Candidate, DocumentFilters, DocumentView, Factor, KnowledgeDocument, KnowledgeType, KnowledgeUnit, LibrarySummary, OperationsData, QaAnswer, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitAction, UnitFilters, UnitView, UploadDocumentInput } from "../types"
+import { flowStatus } from "../flow"
 import seed from "./seed.json"
 
 // 演示数据以 seed 为初始快照，所有写操作持久化到浏览器本地存储。
@@ -157,6 +158,7 @@ function viewUnit(unit: KnowledgeUnit, role: RoleCode): UnitView {
   const accessStatus = db().access[accessKey(role, unit.id)]?.status
   return {
     ...structuredClone(unit),
+    flowStatus: flowStatus({ ...unit, expertReviewPending: awaitingProvinceExpertReview(unit) }),
     expertReviewPending: awaitingProvinceExpertReview(unit),
     content: isLocked ? "" : unit.content,
     src: isLocked ? "" : unit.src,

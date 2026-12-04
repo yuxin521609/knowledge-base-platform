@@ -121,13 +121,20 @@ test("待办按钮按原型完成省级加急认证、专家反馈和总部试�
   const { default: TodosTab } = await import("../src/pages/knowledge-base/components/TodosTab.vue")
   const province = mount(TodosTab, { props: { role: "fj" }, attachTo: document.body })
   await flushPromises()
-  const cityTask = province.findAll(".kb-card").find(card => card.text().includes("晋江鞋服企业春节后复工偏慢"))!
+  const cityTask = province.findAll(".todo-table tbody tr").find(row => row.text().includes("晋江鞋服企业春节后复工偏慢"))!
   expect(cityTask.find(".todo-kind").text()).toBe("地市提交")
   expect(cityTask.find(".todo-kind").classes()).toContain("todo-kind--green")
-  expect(cityTask.find(".todo-main h3").text()).toContain("泉州市：")
+  expect(cityTask.find(".todo-title").text()).toContain("泉州市：")
+  expect(cityTask.find(".todo-status").text()).toBe("待省审核")
+  expect(province.findAll(".todo-status").some(status => status.text() === "待认可")).toBe(true)
+  expect(cityTask.find(".todo-meta").text()).toContain("出处")
+  await cityTask.trigger("click")
+  expect(province.find(".todo-detail-meta").text()).toContain("提交人")
+  await cityTask.find(".el-table__expand-icon").trigger("click")
+  expect(province.find(".todo-detail-meta").exists()).toBe(false)
   expect(cityTask.findAll(".todo-actions button").map(button => button.text())).toEqual(["退回地市", "通过并提请专家认证", "通过，入省级库"])
   expect(cityTask.text()).toContain("通过，入省级库")
-  const tagTask = province.findAll(".todo-card").find(card => card.text().includes("鞋服出口"))!
+  const tagTask = province.findAll(".todo-table tbody tr").find(row => row.text().includes("鞋服出口"))!
   expect(tagTask.find(".todo-kind").classes()).toContain("todo-kind--orange")
   expect(tagTask.findAll(".todo-actions button").map(button => button.text())).toEqual(["合并到已有标签", "确认为本省标签"])
   await cityTask.findAll("button").find(button => button.text() === "通过并提请专家认证")!.trigger("click")
@@ -141,7 +148,7 @@ test("待办按钮按原型完成省级加急认证、专家反馈和总部试�
 
   const expert = mount(TodosTab, { props: { role: "ex" } })
   await flushPromises()
-  const expertTask = expert.findAll(".kb-card").find(card => card.text().includes("晋江鞋服企业春节后复工偏慢"))!
+  const expertTask = expert.findAll(".todo-table tbody tr").find(row => row.text().includes("晋江鞋服企业春节后复工偏慢"))!
   expect(expertTask.text()).toContain("认证通过")
   await expertTask.findAll("button").find(button => button.text() === "提修改意见")!.trigger("click")
   await flushPromises()
@@ -165,16 +172,16 @@ test("待办按钮按原型完成省级加急认证、专家反馈和总部试�
 
   const headquarters = mount(TodosTab, { props: { role: "hq" } })
   await flushPromises()
-  const shareTask = headquarters.findAll(".kb-card").find(card => card.text().includes("赤峰农排 2026-05 预测偏低复盘"))!
+  const shareTask = headquarters.findAll(".todo-table tbody tr").find(row => row.text().includes("赤峰农排 2026-05 预测偏低复盘"))!
   await shareTask.findAll("button").find(button => button.text() === "先在 2 个同类省试用")!.trigger("click")
   await flushPromises()
   const trial = (await mock.getKnowledgeUnitApi("C2", "hq")).data
   expect(trial.trial).toBe(true)
   expect(trial.scope).toContain("试用：吉林、黑龙江")
   headquarters.unmount()
-}, 15000)
+}, 40000)
 
-test("知识卡片内展开流转记录，新增知识进入独立页面", async () => {
+test("知识列表展开详情和流转记录，新增知识进入独立页面", async () => {
   const { default: UnitsTab } = await import("../src/pages/knowledge-base/components/UnitsTab.vue")
   const router = testRouter()
   await router.push("/knowledge-base")
@@ -182,11 +189,29 @@ test("知识卡片内展开流转记录，新增知识进入独立页面", async
   await flushPromises()
 
   const card = wrapper.findAll("article").find(item => item.text().includes("2026 年 10 月福建全社会用电同比"))!
-  expect(card.find(".unit-main .unit-heading").text()).toContain("福建库（本省）")
+  expect(wrapper.find(".unit-list-head").text()).not.toContain("序号")
+  expect(wrapper.find(".unit-list-head").text()).not.toContain("引用 / 命中")
+  expect(wrapper.find(".unit-list-head").text()).toContain("流转状态")
+  expect(card.find(".unit-summary .unit-metrics").exists()).toBe(false)
+  expect(card.find(".unit-summary .unit-flow-status").text()).toBe("后验验证")
+  const statuses = wrapper.findAll(".unit-summary .unit-flow-status")
+  expect(statuses.find(item => item.text() === "后验验证")?.attributes("data-tone")).toBe("verify")
+  expect(statuses.find(item => item.text() === "申请共享")?.attributes("data-tone")).toBe("share")
+  expect(statuses.find(item => item.text() === "专家认证")?.attributes("data-tone")).toBe("expert")
+  await card.find(".unit-expand").trigger("click")
+  expect(card.find(".unit-detail").exists()).toBe(true)
+  await card.find(".unit-expand").trigger("click")
+  expect(card.find(".unit-detail").exists()).toBe(false)
+  expect(card.find(".unit-summary .unit-library").text()).toContain("福建库（本省）")
+  await card.find(".unit-summary .unit-library").trigger("click")
   expect(card.find(".unit-main .unit-meta").text()).toContain("有效期至")
+  expect(card.find(".summary-detail-action").exists()).toBe(false)
+  await card.find(".unit-expand").trigger("click")
+  expect(card.find(".unit-detail").exists()).toBe(false)
+  await card.find(".unit-title").trigger("click")
   expect(card.find(".unit-side .unit-quality").attributes("data-level")).toBe("3")
   expect(card.findAll(".unit-side .unit-quality .complete")).toHaveLength(4)
-  expect(card.find(".unit-side .unit-metrics").text()).toContain("被引用")
+  expect(card.find(".unit-side .unit-metrics").exists()).toBe(false)
   expect(card.find(".unit-flow").text()).toContain("后验验证")
   expect(card.find(".unit-log").exists()).toBe(false)
   await card.findAll("button").find(button => button.text().includes("流转记录"))!.trigger("click")
@@ -198,23 +223,28 @@ test("知识卡片内展开流转记录，新增知识进入独立页面", async
   wrapper.unmount()
 }, 15000)
 
-test("知识筛选按钮按来源和质量缩小列表", async () => {
+test("知识下拉筛选按来源和质量缩小列表，重置恢复", async () => {
   const { default: UnitsTab } = await import("../src/pages/knowledge-base/components/UnitsTab.vue")
   const router = testRouter()
   await router.push("/knowledge-base")
   const wrapper = mount(UnitsTab, { props: { role: "fj" }, global: { plugins: [router] } })
   await flushPromises()
 
-  const buttons = wrapper.findAll(".unit-filter button")
-  await buttons.find(button => button.text() === "人工录入")!.trigger("click")
+  const selects = wrapper.findAllComponents({ name: "ElSelect" })
+  selects[2].vm.$emit("update:modelValue", "manual")
+  await wrapper.findAll(".filter-actions button").find(button => button.text() === "搜索")!.trigger("click")
   await flushPromises()
   expect(wrapper.findAll(".unit-list .unit-source").length).toBeGreaterThan(0)
   expect(wrapper.findAll(".unit-list .unit-source").every(item => item.text() === "人工录入")).toBe(true)
 
-  await buttons.find(button => button.text() === "本单位认可")!.trigger("click")
+  selects[1].vm.$emit("update:modelValue", "1")
+  await wrapper.findAll(".filter-actions button").find(button => button.text() === "搜索")!.trigger("click")
   await flushPromises()
-  expect(wrapper.findAll(".unit-list .unit-quality").length).toBeGreaterThan(0)
-  expect(wrapper.findAll(".unit-list .unit-quality").every(item => item.attributes("data-level") === "1")).toBe(true)
+  expect(wrapper.findAll(".unit-list .unit-level").length).toBeGreaterThan(0)
+  expect(wrapper.findAll(".unit-list .unit-level").every(item => item.text() === "本单位认可")).toBe(true)
+  await wrapper.findAll(".filter-actions button").find(button => button.text() === "重置")!.trigger("click")
+  await flushPromises()
+  expect(wrapper.findAll(".unit-list article")).toHaveLength(10)
   wrapper.unmount()
 }, 15000)
 
@@ -284,6 +314,69 @@ test("文档库入口跳转到同一上传页面", async () => {
   wrapper.unmount()
 }, 15000)
 
+test("文档库按每页 10 份请求，翻页只展示对应页", async () => {
+  const { getDocuments } = await import("../src/pages/knowledge-base/api")
+  const firstPage = (await getDocuments({ role: "fj", page: 1, pageSize: 10 })).data
+  const secondPage = (await getDocuments({ role: "fj", page: 2, pageSize: 10 })).data
+  expect(firstPage.items).toHaveLength(10)
+  expect(secondPage.items[0].id).not.toBe(firstPage.items[0].id)
+
+  const { default: DocumentsTab } = await import("../src/pages/knowledge-base/components/DocumentsTab.vue")
+  const router = testRouter()
+  await router.push("/knowledge-base")
+  const wrapper = mount(DocumentsTab, { props: { role: "fj" }, global: { plugins: [router] } })
+  await flushPromises()
+  expect(wrapper.findAll(".document-name")).toHaveLength(10)
+  await wrapper.find(".document-pagination .btn-next").trigger("click")
+  await flushPromises()
+  expect(wrapper.findAll(".document-name")).toHaveLength(secondPage.items.length)
+  expect(wrapper.find(".document-name").text()).toContain(secondPage.items[0].name)
+  await wrapper.find(".documents-table tbody tr td").trigger("click")
+  expect(wrapper.findComponent({ name: "ElDialog" }).props("modelValue")).toBe(true)
+  wrapper.unmount()
+}, 30000)
+
+test("知识、文档库、待办统一显示完整分页并按每页条数重新请求", async () => {
+  const { getDocuments, getTodos } = await import("../src/pages/knowledge-base/api")
+  const { default: UnitsTab } = await import("../src/pages/knowledge-base/components/UnitsTab.vue")
+  const { default: DocumentsTab } = await import("../src/pages/knowledge-base/components/DocumentsTab.vue")
+  const { default: TodosTab } = await import("../src/pages/knowledge-base/components/TodosTab.vue")
+  const router = testRouter()
+  await router.push("/knowledge-base")
+
+  const units = mount(UnitsTab, { props: { role: "fj" }, global: { plugins: [router] } })
+  await flushPromises()
+  const unitPager = units.findComponent({ name: "ElPagination" })
+  expect(unitPager.props("layout")).toBe("total, prev, pager, next, sizes, jumper")
+  unitPager.vm.$emit("size-change", 20)
+  await flushPromises()
+  expect(unitPager.props("pageSize")).toBe(20)
+  expect(units.findAll(".unit-row").length).toBeGreaterThan(10)
+  units.unmount()
+
+  const documents = mount(DocumentsTab, { props: { role: "fj" }, global: { plugins: [router] } })
+  await flushPromises()
+  const documentPager = documents.findComponent({ name: "ElPagination" })
+  expect(documentPager.props("layout")).toBe("total, prev, pager, next, sizes, jumper")
+  documentPager.vm.$emit("size-change", 20)
+  await flushPromises()
+  expect(documents.findAll(".document-name")).toHaveLength((await getDocuments({ role: "fj", page: 1, pageSize: 20 })).data.items.length)
+  documents.unmount()
+
+  const todos = mount(TodosTab, { props: { role: "fj" } })
+  await flushPromises()
+  const todoPager = todos.findComponent({ name: "ElPagination" })
+  expect(todoPager.exists()).toBe(true)
+  expect(todos.find(".todo-pagination .el-pagination__total").exists()).toBe(true)
+  expect(todoPager.props("layout")).toBe("total, prev, pager, next, sizes, jumper")
+  todoPager.vm.$emit("size-change", 20)
+  await flushPromises()
+  expect(todoPager.props("pageSize")).toBe(20)
+  expect((await getTodos("fj", 1, 20)).data.pageSize).toBe(20)
+  expect((await getTodos("fj", 1, 50)).data.pageSize).toBe(50)
+  todos.unmount()
+}, 30000)
+
 test("文档库展示成果库说明和文档详情，并可同步新发布成果", async () => {
   const { default: DocumentsTab } = await import("../src/pages/knowledge-base/components/DocumentsTab.vue")
   const router = testRouter()
@@ -303,7 +396,8 @@ test("文档库展示成果库说明和文档详情，并可同步新发布成�
   expect(restored.find(".sync-result").text()).toContain("已同步 3 份新发布成果")
   restored.unmount()
 
-  await wrapper.findAll(".documents-filter button").find(button => button.text() === "经验成果库同步")!.trigger("click")
+  wrapper.findAllComponents({ name: "ElSelect" })[1].vm.$emit("update:modelValue", "经验成果库")
+  await wrapper.findAll(".document-filter-actions button").find(button => button.text() === "搜索")!.trigger("click")
   await flushPromises()
   const sources = wrapper.findAll(".source-tag")
   expect(sources.length).toBeGreaterThan(0)
@@ -356,6 +450,7 @@ test("申请全网共享在知识卡片内确认范围后提交", async () => {
   await flushPromises()
 
   const card = wrapper.findAll("article").find(item => item.text().includes("台风过境用电"))!
+  await card.find(".unit-title").trigger("click")
   await card.findAll("button").find(button => button.text() === "申请全网共享")!.trigger("click")
   expect(card.find(".share-panel").exists()).toBe(true)
   await card.findAll(".share-panel button").find(button => button.text() === "全网")!.trigger("click")
@@ -368,7 +463,7 @@ test("申请全网共享在知识卡片内确认范围后提交", async () => {
   wrapper.unmount()
 }, 15000)
 
-test("知识列表先显示 10 条，滚动到底部追加并在切换分类时重置", async () => {
+test("知识列表每页 10 条，切页请求下一页并在切换分类时重置", async () => {
   const { getKnowledgeUnits } = await import("../src/pages/knowledge-base/api")
   const firstPage = (await getKnowledgeUnits({ role: "fj", page: 1, pageSize: 10 })).data
   const secondPage = (await getKnowledgeUnits({ role: "fj", page: 2, pageSize: 10 })).data
@@ -379,28 +474,20 @@ test("知识列表先显示 10 条，滚动到底部追加并在切换分类时�
   const { default: UnitsTab } = await import("../src/pages/knowledge-base/components/UnitsTab.vue")
   const router = testRouter()
   await router.push("/knowledge-base")
-  const scrollHost = document.createElement("div")
-  scrollHost.className = "kb-tabs__content"
-  Object.defineProperties(scrollHost, {
-    clientHeight: { value: 500 },
-    scrollHeight: { value: 2000 }
-  })
-  document.body.append(scrollHost)
-  const wrapper = mount(UnitsTab, { props: { role: "fj" }, global: { plugins: [router] }, attachTo: scrollHost })
+  const wrapper = mount(UnitsTab, { props: { role: "fj" }, global: { plugins: [router] } })
   await flushPromises()
   expect(wrapper.findAll(".unit-list article")).toHaveLength(10)
 
-  scrollHost.scrollTop = 1500
-  scrollHost.dispatchEvent(new Event("scroll"))
+  await wrapper.find(".unit-pagination .btn-next").trigger("click")
   await flushPromises()
-  expect(wrapper.findAll(".unit-list article").length).toBeGreaterThan(10)
+  expect(wrapper.findAll(".unit-list article")).toHaveLength(10)
+  expect(wrapper.find(".unit-list article").attributes("data-id")).toBe(secondPage.items[0].id)
 
-  await wrapper.findAll(".type-card").find(button => button.text().includes("事实结论"))!.trigger("click")
-  await wrapper.findAll(".type-card").find(button => button.text().includes("全部"))!.trigger("click")
+  await wrapper.findAll(".type-tab").find(button => button.text().includes("事实结论"))!.trigger("click")
+  await wrapper.findAll(".type-tab").find(button => button.text().includes("全部"))!.trigger("click")
   await flushPromises()
   expect(wrapper.findAll(".unit-list article")).toHaveLength(10)
   wrapper.unmount()
-  scrollHost.remove()
 }, 15000)
 
 test("生成回答的参考条目可选择，业务补充独立填写并转给他人", async () => {

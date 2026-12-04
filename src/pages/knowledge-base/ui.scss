@@ -110,6 +110,21 @@
 
   .kb-button { border-radius: 8px; font-weight: 500; }
   .kb-button--primary { font-weight: 600; }
+  // 三个业务列表共用操作色：主操作蓝底、辅助操作蓝边、退回拒绝红边、禁用灰色。
+  .kb-list-action.kb-button {
+    margin: 0;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .kb-list-action--primary.kb-button { border-color: #2455c8; background: #2455c8; color: #fff; }
+  .kb-list-action--primary.kb-button:hover { border-color: #1d46a7; background: #1d46a7; color: #fff; }
+  .kb-list-action--secondary.kb-button { border-color: #c8d7ef; background: #f5f8ff; color: #28529a; }
+  .kb-list-action--secondary.kb-button:hover { border-color: #8eaae4; background: #eaf1ff; color: #1d46a7; }
+  .kb-list-action--danger.kb-button { border-color: #edc7c7; background: #fff7f7; color: #af3030; }
+  .kb-list-action--danger.kb-button:hover { border-color: #d99090; background: #ffeded; color: #962525; }
+  .kb-list-action.kb-button.is-disabled,
+  .kb-list-action.kb-button.is-disabled:hover { border-color: #e1e6ed; background: #f5f6f8; color: #a0a9b6; }
   .kb-tag { --kb-tag-bg-color: #eef3ff; --kb-tag-border-color: #d2dff8; --kb-tag-text-color: #2455c8; }
   .kb-tag--info { --kb-tag-bg-color: #f1f4f8; --kb-tag-border-color: #dce3ec; --kb-tag-text-color: #53627a; }
   .kb-tag--success { --kb-tag-bg-color: #ecf8f0; --kb-tag-border-color: #c9e9d2; --kb-tag-text-color: #237044; }

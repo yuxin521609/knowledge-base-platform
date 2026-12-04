@@ -14,8 +14,7 @@ function call<T>(config: AxiosRequestConfig, local: () => Promise<ApiResponseDat
 }
 
 /** 演示数据沿用真实接口的分页结构，切换环境后页面逻辑保持一致。 */
-function localPage<T>(items: T[], page = 1): ApiResponseData<Page<T>> {
-  const pageSize = 10
+function localPage<T>(items: T[], page = 1, pageSize = 10): ApiResponseData<Page<T>> {
   const offset = (page - 1) * pageSize
   return { code: 0, data: { items: items.slice(offset, offset + pageSize), total: items.length, page, pageSize, hasMore: offset + pageSize < items.length }, message: "操作成功" }
 }
@@ -112,7 +111,7 @@ export const runKnowledgeAction = (input: UnitActionInput) => {
 
 export const getDocuments = (filters: DocumentFilters) => {
   const { role, ...data } = filters
-  return call<Page<DocumentView>>({ url: "knowledge/documents/list-page", method: "post", data: { page: 1, pageSize: 10, ...data } }, async () => localPage((await mock.getDocumentsApi(filters)).data, filters.page))
+  return call<Page<DocumentView>>({ url: "knowledge/documents/list-page", method: "post", data: { page: 1, pageSize: 10, ...data } }, async () => localPage((await mock.getDocumentsApi(filters)).data, filters.page, filters.pageSize))
 }
 
 // 演示文档的关联知识来自同一份演示数据，避免混入后端知识。
@@ -176,8 +175,8 @@ export const runQaAction = (input: QaActionInput) => {
   return call<{ evaluationCount: number }>({ url: "knowledge/qa/actions", method: "post", data }, () => mock.runQaActionApi(input))
 }
 
-export const getTodos = (role: RoleCode, page = 1) => call<Page<TodoItem>>(
-  { url: "knowledge/todos/list-page", method: "post", data: { page, pageSize: 10 } }, async () => localPage((await mock.getTodosApi(role)).data, page)
+export const getTodos = (role: RoleCode, page = 1, pageSize = 10) => call<Page<TodoItem>>(
+  { url: "knowledge/todos/list-page", method: "post", data: { page, pageSize } }, async () => localPage((await mock.getTodosApi(role)).data, page, pageSize)
 )
 
 export const handleExpertMention = (input: { role: RoleCode, reply?: string, transfer?: string[] }) => call<{ reply?: string, transfer?: string[] }>(

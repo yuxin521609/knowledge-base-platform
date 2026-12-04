@@ -86,7 +86,7 @@ refreshOverview()
     </div>
 
     <el-card shadow="never" class="tabs-card">
-      <el-tabs v-model="activeTab" class="business-tabs" @tab-change="tab => switchTab(String(tab))">
+      <el-tabs v-model="activeTab" class="business-tabs" :class="{ 'fixed-list-active': ['units', 'documents', 'todos'].includes(activeTab) }" @tab-change="tab => switchTab(String(tab))">
         <el-tab-pane label="智能问答" name="qa" lazy>
           <div v-if="useMock" class="tab-placeholder">暂未开发</div>
           <QaTab v-else-if="activeTab === 'qa'" :key="role" :role="role" @changed="refreshOverview" />
@@ -206,6 +206,14 @@ refreshOverview()
     overflow: auto;
     padding-right: 4px;
   }
+
+  .business-tabs.fixed-list-active :deep(.kb-tabs__content),
+  .business-tabs.fixed-list-active :deep(.kb-tab-pane) {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .business-tabs.fixed-list-active :deep(.kb-tab-pane) { min-height: 0; }
 
   .business-tabs :deep(.kb-tab-pane) {
     min-height: 100%;
