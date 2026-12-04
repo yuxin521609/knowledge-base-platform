@@ -9,6 +9,7 @@
     "dev": "vite --mode mock",
     "dev:mock": "vite --mode mock",
     "dev:local": "vite --mode local-backend",
+    "dev:java": "vite --mode java-backend",
     "dev:server": "vite --mode server-backend",
     "build:staging": "vue-tsc && vite build --mode staging",
     "build": "vue-tsc && vite build --mode production",

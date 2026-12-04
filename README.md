@@ -11,11 +11,12 @@ npx pnpm@10.28.0 install
 npx pnpm@10.28.0 dev
 ```
 
-独立运行支持三种模式，默认 `pnpm dev` 启动 Mock：
+独立运行支持以下模式，默认 `pnpm dev` 启动 Mock：
 
 ```bash
 pnpm dev:mock    # 本地 Mock，不请求后端；账号：admin / 12345678
 pnpm dev:local   # 本地后端，通过 /api 代理到 127.0.0.1:3000
+pnpm dev:java    # 本地 Java 后端，通过 /api 代理到 127.0.0.1:8080
 pnpm dev:server  # 服务器真实后端：https://120.46.206.202/api/
 ```
 
