@@ -203,14 +203,14 @@ export const handleAccess = (input: { role: RoleCode, key: string, granted: bool
   return call<string>({ url: `knowledge/access-requests/${encodeURIComponent(input.key)}/decision`, method: "post", data }, () => mock.handleAccessApi(input))
 }
 
-export const getOperations = (role: RoleCode) => call<Pick<OperationsData, "kpis" | "taxonomy">>(
+export const getOperations = (role: RoleCode) => call<Pick<OperationsData, "kpis" | "taxonomy" | "home">>(
   { url: "knowledge/operations", method: "get" }, async () => {
-    const { data: { kpis, taxonomy }, ...response } = await mock.getOperationsApi(role)
-    return { ...response, data: { kpis, taxonomy } }
+    const { data: { kpis, taxonomy, home }, ...response } = await mock.getOperationsApi(role)
+    return { ...response, data: { kpis, taxonomy, home } }
   }
 )
 
-type OperationList = "rank" | "tasks" | "extensions" | "taxonomyVersions" | "typeRequests"
+type OperationList = "rank" | "tasks" | "extensions" | "taxonomyVersions" | "typeRequests" | "reminders" | "rules"
 export function getOperationList<K extends OperationList>(list: K, role: RoleCode, page = 1, filters?: { status?: string, exclude?: string }) {
   type Item = NonNullable<OperationsData[K]>[number]
   return call<Page<Item>>(

@@ -3,6 +3,7 @@ import type { DocumentView, RoleCode, UnitView } from "../types"
 import { useRouter } from "vue-router"
 import { downloadDocument, getDocumentKnowledgeUnits, getDocuments, getTaxonomy, mockDocuments, requestDocumentAccess, syncPublishedDocuments } from "../api"
 import { useInfinitePage } from "../composables/useInfinitePage"
+import { confirmAction } from "../confirm"
 import { getOwnRegion } from "../role"
 
 const props = defineProps<{ role: RoleCode, initialSource?: string }>()
@@ -126,6 +127,7 @@ async function requestAccess(doc: DocumentView) {
   // Mock 会延迟模拟省级审核，真实接口的授权状态由后端返回。
   if (doc.accessStatus === "granted") { await openDetail(doc); return }
   if (doc.accessStatus === "pending") return
+  if (!await confirmAction("申请文档授权", doc.name)) return
   try {
     await requestDocumentAccess(doc.id, props.role)
     ElMessage.success(`已向${doc.lib}省公司申请授权`)
@@ -136,6 +138,7 @@ async function requestAccess(doc: DocumentView) {
 
 async function syncPublished() {
   // 从成果库同步新文档，随后刷新列表与首页概览。
+  if (!await confirmAction("同步新发布成果", "经验成果库")) return
   syncing.value = true
   try {
     const count = (await syncPublishedDocuments(props.role)).data

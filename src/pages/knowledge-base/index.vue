@@ -27,6 +27,7 @@ const tabs = ["qa", "units", "documents", "todos", "operations"]
 const defaultTab = "units"
 const activeTab = ref(typeof route.query.tab === "string" && tabs.includes(route.query.tab) ? route.query.tab : defaultTab)
 const selectedUnitId = ref("")
+const shareRequested = ref(false)
 const overview = ref<Awaited<ReturnType<typeof getOverview>>["data"]>()
 
 async function refreshOverview() {
@@ -34,7 +35,14 @@ async function refreshOverview() {
 }
 
 function openUnit(id: string) {
+  shareRequested.value = false
   selectedUnitId.value = id
+  switchTab("units")
+}
+
+function openShare(id: string) {
+  selectedUnitId.value = id
+  shareRequested.value = true
   switchTab("units")
 }
 
@@ -48,6 +56,7 @@ watch(role, () => {
   // 演示身份切换后，清除上一个身份选中的知识并重新取统计数据。
   localStorage.setItem("kb-demo-role", role.value)
   selectedUnitId.value = ""
+  shareRequested.value = false
   refreshOverview()
 })
 watch(() => route.query.tab, tab => { if (typeof tab === "string" && tabs.includes(tab)) activeTab.value = tab })
@@ -92,7 +101,7 @@ refreshOverview()
           <QaTab v-else-if="activeTab === 'qa'" :key="role" :role="role" @changed="refreshOverview" />
         </el-tab-pane>
         <el-tab-pane label="知识" name="units" lazy>
-          <UnitsTab v-if="activeTab === 'units'" :key="role" :role="role" :selected-id="selectedUnitId" @changed="refreshOverview" @open-todos="switchTab('todos')" />
+          <UnitsTab v-if="activeTab === 'units'" :key="role" :role="role" :selected-id="selectedUnitId" :share-requested="shareRequested" @share-opened="shareRequested = false" @changed="refreshOverview" @open-todos="switchTab('todos')" />
         </el-tab-pane>
         <el-tab-pane label="文档库" name="documents" lazy>
           <DocumentsTab v-if="activeTab === 'documents'" :key="role" :role="role" :initial-source="route.query.source === 'experience' ? '经验成果库' : 'all'" @changed="refreshOverview" />
@@ -102,8 +111,7 @@ refreshOverview()
           <TodosTab v-if="activeTab === 'todos'" :key="role" :role="role" @open-unit="openUnit" @changed="refreshOverview" />
         </el-tab-pane>
         <el-tab-pane label="运营" name="operations" lazy>
-          <div v-if="useMock" class="tab-placeholder">暂未开发</div>
-          <OperationsTab v-else-if="activeTab === 'operations'" :key="role" :role="role" @changed="refreshOverview" @open-todos="switchTab('todos')" />
+          <OperationsTab v-if="activeTab === 'operations'" :key="role" :role="role" @changed="refreshOverview" @open-todos="switchTab('todos')" @open-units="selectedUnitId = ''; switchTab('units')" @open-unit="openUnit" @open-share="openShare" />
         </el-tab-pane>
       </el-tabs>
     </el-card>

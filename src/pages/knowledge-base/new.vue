@@ -2,6 +2,7 @@
 import type { UnitFilterOptions, UnitTypeCode } from "./types"
 import { useRoute, useRouter } from "vue-router"
 import { createKnowledgeUnit, getTaxonomy, getUnitFilterOptions } from "./api"
+import { confirmAction } from "./confirm"
 import { unitFilterOptions } from "./constants"
 import { getKnowledgeRole, getOwnRegion } from "./role"
 
@@ -102,6 +103,7 @@ async function save() {
   const content = currentFields.value.map((field, index) => values.value[index]?.trim() ? `${field.label}：${values.value[index].trim()}` : "").filter(Boolean).join("\n")
   const sourceIndex = currentFields.value.findIndex(field => field.label === "出处")
   const src = sourceIndex >= 0 ? values.value[sourceIndex] || "人工录入" : "人工录入"
+  if (!await confirmAction("保存知识", title)) return
   saving.value = true
   try {
     await createKnowledgeUnit({ role, type: type.value, title, content, src, scope: tags.value.join("、"), attachmentName: type.value === "case" ? attachment.value?.name : undefined })

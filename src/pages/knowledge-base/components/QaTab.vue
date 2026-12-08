@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import type { QaActionInput, QaResult, RoleCode, UnitView } from "../types"
 import { askQuestion, getSampleQuestions, runKnowledgeAction, runQaAction } from "../api"
+import { confirmAction } from "../confirm"
 import { qualityLabel } from "../constants"
 
 const props = defineProps<{ role: RoleCode }>()
@@ -94,7 +95,9 @@ function resetQuestion() {
 
 async function act(action: QaActionInput["action"], content?: string, unitId?: string, index = -1) {
   // 采用、修订、确认、反馈与分派共用问答动作接口；有数据变更时通知父页。
-  if (!answer.value) return
+  if (!answer.value) return false
+  const labels = { adopt: "采用已有答案", revise: "保存新版本并采用", confirm: "确认入库", good: "提交有帮助反馈", bad: "提交核查反馈", evaluate: "加入问答评测集", delegate: "发给所选人员补充" }
+  if (!await confirmAction(labels[action], answer.value.question)) return false
   try {
     await runQaAction({
       role: props.role,
@@ -111,7 +114,11 @@ async function act(action: QaActionInput["action"], content?: string, unitId?: s
     if (action === "revise") editing.value = false
     if (index >= 0) doneIndex.value = index
     if (action === "confirm") assignVisible.value = false
-  } catch (error) { ElMessage.error((error as Error).message) }
+    return true
+  } catch (error) {
+    ElMessage.error((error as Error).message)
+    return false
+  }
 }
 
 function toggleRecipient(name: string) {
@@ -154,7 +161,7 @@ function askFollow() {
 }
 
 async function actFollow(action: "adopt" | "revise", index: number) {
-  await act(action, action === "revise" ? followDraft.value : undefined, answer.value?.matchedUnit?.id)
+  if (!await act(action, action === "revise" ? followDraft.value : undefined, answer.value?.matchedUnit?.id)) return
   if (action === "revise") follows.value[index].content = followDraft.value
   followEditingIndex.value = -1
   followDoneIndex.value = index
@@ -170,6 +177,7 @@ function rejectSimilar() {
 }
 
 async function citeKnowledge(unit: UnitView, index: number) {
+  if (!await confirmAction("引用知识", unit.title)) return
   try {
     await runKnowledgeAction({ id: unit.id, role: props.role, action: "cite" })
     unit.cites += 1
@@ -193,6 +201,7 @@ function skipKnowledge(index: number) {
 }
 
 async function requestKnowledgeAccess(unit: UnitView) {
+  if (!await confirmAction("申请查看知识", unit.title)) return
   try {
     await runKnowledgeAction({ id: unit.id, role: props.role, action: "request-access" })
     ElMessage.success("已提交查看申请")

@@ -2,6 +2,7 @@
 import type { RoleCode, TodoItem, UnitAction } from "../types"
 import { completeSupplement, confirmSupplement, decideDocumentAccess, getOperationList, getTodos, handleAccess, handleExpertMention, manageTaxonomy, resolveTag, runKnowledgeAction } from "../api"
 import { useInfinitePage } from "../composables/useInfinitePage"
+import { confirmAction } from "../confirm"
 import { actionLabels, stageLabel } from "../constants"
 
 const props = defineProps<{ role: RoleCode }>()
@@ -147,6 +148,7 @@ async function handle(todo: TodoItem, action: string) {
   }
   if (action === "submit-reply") {
     if (!expertReply.value.trim()) { expandedTodoId.value = todo.id; ElMessage.warning("请先填写回复内容"); return }
+    if (!await confirmAction(actionName(action), todo.title)) return
     try { await handleExpertMention({ role: props.role, reply: expertReply.value }); ElMessage.success("回复已提交并回填福建会商室"); await refresh(); emit("changed") } catch (error) { ElMessage.error((error as Error).message) }
     return
   }
@@ -157,16 +159,19 @@ async function handle(todo: TodoItem, action: string) {
     return
   }
   if (action === "confirm-tag") {
+    if (!await confirmAction(actionName(action), todo.title)) return
     try { await resolveTag({ role: props.role, name: todo.sourceId, action: "confirm" }); ElMessage.success("已确认为本省标签"); await refresh(); emit("changed") } catch (error) { ElMessage.error((error as Error).message) }
     return
   }
   if (["approve-tag", "keep-tag", "approve-type", "reject-type"].includes(action)) {
+    if (!await confirmAction(actionName(action), todo.title)) return
     const taxonomyAction = ({ "approve-tag": "include-unified", "keep-tag": "keep-provincial", "approve-type": "approve-type", "reject-type": "reject-type" } as const)[action as "approve-tag" | "keep-tag" | "approve-type" | "reject-type"]
-    try { await manageTaxonomy({ role: props.role, action: taxonomyAction, name: todo.sourceId }); ElMessage.success("已处理"); await refresh(); emit("changed") } catch (error) { ElMessage.error((error as Error).message) }
+    try { await manageTaxonomy({ role: props.role, action: taxonomyAction, name: todo.sourceId, ...(todo.province ? { province: todo.province } : {}) }); ElMessage.success("已处理"); await refresh(); emit("changed") } catch (error) { ElMessage.error((error as Error).message) }
     return
   }
   if (action === "complete-supplement" || action === "confirm-supplement") {
     if (!supplementDraft[todo.id]?.trim()) { expandedTodoId.value = todo.id; ElMessage.warning("请写出答复要点和依据"); return }
+    if (!await confirmAction(actionName(action), todo.title)) return
     try {
       if (action === "complete-supplement") await completeSupplement({ id: todo.sourceId, role: props.role, content: supplementDraft[todo.id] })
       else await confirmSupplement({ id: todo.sourceId, role: props.role, content: supplementDraft[todo.id] })
@@ -181,6 +186,8 @@ async function handle(todo: TodoItem, action: string) {
     try {
       reason = (await ElMessageBox.prompt(action === "certify" ? "请填写认证意见或参数区间" : "请填写处理意见或退回原因", actionName(action), { inputValidator: value => !!value.trim() || "处理意见不能为空" })).value
     } catch { return }
+  } else if (!await confirmAction(actionName(action), todo.title)) {
+    return
   }
   try {
     if (action === "grant-access" || action === "deny-access") {
@@ -207,6 +214,7 @@ function openScope(todo: TodoItem) {
 async function confirmExpert() {
   // 专家转交与知识提请认证共用选择界面，但提交到各自的业务接口。
   if (!activeTodo.value || !selectedExpertNames.value.length) { ElMessage.warning("请选择专家"); return }
+  if (!await confirmAction(expertPurpose.value === "transfer" ? "转交专家" : actionName(expertAction.value), `${activeTodo.value.title}；专家：${selectedExpertNames.value.join("、")}`)) return
   try {
     if (expertPurpose.value === "transfer") await handleExpertMention({ role: props.role, transfer: selectedExpertNames.value })
     else await runKnowledgeAction({ id: activeTodo.value.sourceId, role: props.role, action: expertAction.value, experts: selectedExpertNames.value })
@@ -218,6 +226,7 @@ async function confirmExpert() {
 
 async function confirmScope() {
   if (!activeTodo.value || (scopeMode.value === "指定省份" && !chosenProvinces.value.length)) { ElMessage.warning("请至少选择一个省份"); return }
+  if (!await confirmAction("发布到通用库", `${activeTodo.value.title}；共享范围：${scopeMode.value === "全网" ? "全网" : chosenProvinces.value.join("、")}`)) return
   try {
     const shareScope = scopeMode.value === "全网" ? "全网" : `指定省份：${chosenProvinces.value.join("、")}`
     await runKnowledgeAction({ id: activeTodo.value.sourceId, role: props.role, action: "publish", shareScope })
@@ -230,6 +239,7 @@ async function confirmScope() {
 async function confirmMerge() {
   // 地市新标签合并到已有本省标签后，刷新待办与运营统计。
   if (!activeTodo.value || !mergeTarget.value) { ElMessage.warning("请选择已有标签"); return }
+  if (!await confirmAction("合并标签", `${activeTodo.value.sourceId} → ${mergeTarget.value}`)) return
   try {
     await resolveTag({ role: props.role, name: activeTodo.value.sourceId, action: "merge", target: mergeTarget.value })
     mergeDialog.value = false
@@ -268,7 +278,7 @@ watch(todos, items => items.forEach(item => { if (item.content && supplementDraf
         <el-table-column label="内容摘要" min-width="300" show-overflow-tooltip><template #default="scope"><span class="todo-summary">{{ todoContent(scope.row as TodoItem) || '—' }}</span></template></el-table-column>
         <el-table-column label="出处 / 说明" min-width="240" show-overflow-tooltip><template #default="scope"><span class="todo-meta">{{ todoMeta(scope.row as TodoItem) || '—' }}</span></template></el-table-column>
         <el-table-column label="状态" width="110"><template #default="scope"><span class="todo-status">{{ todoStatus(scope.row as TodoItem) }}</span></template></el-table-column>
-        <el-table-column label="操作" min-width="370" align="right"><template #default="scope"><div class="todo-actions" @click.stop>
+        <el-table-column label="操作" min-width="370" align="left"><template #default="scope"><div class="todo-actions" @click.stop>
           <el-button v-if="scope.row.actions.some((action: string) => action === 'submit-province')" class="kb-list-action kb-list-action--secondary" size="small" @click="holdCity">暂不提交</el-button>
           <el-button v-for="action in secondaryActions(scope.row as TodoItem)" :key="action" size="small" :class="['kb-list-action', rejectActions.includes(action) ? 'kb-list-action--danger' : 'kb-list-action--secondary']" @click="handle(scope.row as TodoItem, action)">{{ actionName(action) }}</el-button>
           <el-button v-if="scope.row.category === '共享申请' && scope.row.actions.some((action: string) => action === 'publish')" class="kb-list-action kb-list-action--secondary" size="small" @click="openScope(scope.row as TodoItem)">共享省份</el-button>
@@ -312,7 +322,7 @@ watch(todos, items => items.forEach(item => { if (item.content && supplementDraf
 .todo-checks { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; color: #1b6b36; font-size: 12px; }
 .todo-check--warning { color: #9a3412; }
 .todo-status { color: #2455c8; font-size: 13px; font-weight: 600; }
-.todo-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.todo-actions { display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 6px; }
 .todo-actions :deep(.kb-button) { margin: 0; }
 .supplement-input { margin-top: 8px; }
 .expert-profile { margin-bottom: 12px; font-size: 13px; line-height: 1.7; }

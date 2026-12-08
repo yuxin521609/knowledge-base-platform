@@ -1,7 +1,16 @@
 import { flushPromises, mount } from "@vue/test-utils"
+import { ElMessageBox } from "element-plus"
+import { afterEach, beforeAll, beforeEach, expect, it, test, vi } from "vitest"
 import { nextTick } from "vue"
 import { createMemoryHistory, createRouter } from "vue-router"
-import { beforeAll, expect, test, vi } from "vitest"
+
+beforeEach(() => {
+  vi.spyOn(ElMessageBox, "confirm").mockResolvedValue("confirm" as never)
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 function testRouter() {
   return createRouter({ history: createMemoryHistory(), routes: [
@@ -16,7 +25,7 @@ beforeAll(() => {
   sessionStorage.removeItem("knowledge-base-mock-sync-result")
 })
 
-test("Mock 模式保留五个 Tab，问答和运营显示暂未开发", async () => {
+it("Mock 模式保留五个 Tab，运营可用，问答显示暂未开发", async () => {
   const { default: KnowledgeBase } = await import("../src/pages/knowledge-base/index.vue")
   const router = testRouter()
   await router.push("/knowledge-base")
@@ -29,7 +38,9 @@ test("Mock 模式保留五个 Tab，问答和运营显示暂未开发", async ()
   expect(wrapper.findAll(".tab-placeholder")).toHaveLength(1)
   await router.push("/knowledge-base?tab=operations")
   await flushPromises()
-  expect(wrapper.findAll(".tab-placeholder")).toHaveLength(2)
+  expect(wrapper.findAll(".tab-placeholder")).toHaveLength(1)
+  expect(wrapper.find(".operations-page").exists()).toBe(true)
+  expect(wrapper.text()).toContain("知识怎么流转")
   wrapper.unmount()
 }, 30000)
 
@@ -441,7 +452,8 @@ test("已有文档可直达逐条校核页面", async () => {
   wrapper.unmount()
 }, 15000)
 
-test("申请全网共享在知识卡片内确认范围后提交", async () => {
+it("列表和详情入口打开独立共享弹框，取消不提交，确认后共享", async () => {
+  const api = await import("../src/pages/knowledge-base/api")
   const { default: UnitsTab } = await import("../src/pages/knowledge-base/components/UnitsTab.vue")
   const mock = await import("../src/pages/knowledge-base/mock")
   const router = testRouter()
@@ -450,16 +462,88 @@ test("申请全网共享在知识卡片内确认范围后提交", async () => {
   await flushPromises()
 
   const card = wrapper.findAll("article").find(item => item.text().includes("台风过境用电"))!
+  const send = vi.spyOn(api, "runKnowledgeAction")
+  await card.findAll(".unit-summary button").find(button => button.text() === "申请全网共享")!.trigger("click")
+  await flushPromises()
+  const dialog = wrapper.findComponent({ name: "ElDialog" })
+  expect(dialog.props("modelValue")).toBe(true)
+  expect(card.find(".unit-detail").exists()).toBe(false)
+  expect(wrapper.find(".share-panel").exists()).toBe(false)
+  const share = document.querySelector(".share-dialog")!
+  expect(share.closest(".unit-list-wrap")).toBeNull()
+  expect(share.querySelector(".share-target")?.textContent).toContain("台风过境用电")
+  const buttons = () => Array.from(share.querySelectorAll<HTMLButtonElement>("button"))
+  buttons().find(button => button.textContent?.trim() === "取消")!.click()
+  await flushPromises()
+  expect(dialog.props("modelValue")).toBe(false)
+  expect(send).not.toHaveBeenCalled()
+
   await card.find(".unit-title").trigger("click")
-  await card.findAll("button").find(button => button.text() === "申请全网共享")!.trigger("click")
-  expect(card.find(".share-panel").exists()).toBe(true)
-  await card.findAll(".share-panel button").find(button => button.text() === "全网")!.trigger("click")
-  await card.findAll(".share-panel button").find(button => button.text() === "提交总部审核")!.trigger("click")
+  await card.findAll(".unit-side button").find(button => button.text() === "申请全网共享")!.trigger("click")
+  await flushPromises()
+  expect(dialog.props("modelValue")).toBe(true)
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce("cancel")
+  buttons().find(button => button.textContent?.trim() === "提交总部审核")!.click()
+  await flushPromises()
+  expect(send).not.toHaveBeenCalled()
+  expect(dialog.props("modelValue")).toBe(true)
+  buttons().find(button => button.textContent?.trim() === "提交总部审核")!.click()
   await flushPromises()
 
+  expect(send).toHaveBeenCalledExactlyOnceWith({ id: "A2", role: "fj", action: "request-share", shareScope: "全网" })
+  expect(dialog.props("modelValue")).toBe(false)
   const unit = (await mock.getKnowledgeUnitApi("A2", "fj")).data
   expect(unit.stage).toBe("s")
   expect(unit.shareScope).toBe("全网")
+  wrapper.unmount()
+}, 15000)
+
+it("共享弹框校验省份和必选确认项，提交选定范围", async () => {
+  const api = await import("../src/pages/knowledge-base/api")
+  const mock = await import("../src/pages/knowledge-base/mock")
+  const { default: UnitsTab } = await import("../src/pages/knowledge-base/components/UnitsTab.vue")
+  const unit = (await mock.createKnowledgeUnitApi({ role: "fj", type: "研判案例", title: "指定省份共享样例", content: "测试内容", src: "人工录入", scope: "福建" })).data
+  await mock.runKnowledgeActionApi({ id: unit.id, role: "fj", action: "request-expert" })
+  await mock.runKnowledgeActionApi({ id: unit.id, role: "ex", action: "certify", reason: "专家确认通过" })
+  await mock.runKnowledgeActionApi({ id: unit.id, role: "fj", action: "accept-expert" })
+  await mock.runKnowledgeActionApi({ id: unit.id, role: "fj", action: "verify", reason: "已完成后验验证" })
+  const router = testRouter()
+  await router.push("/knowledge-base")
+  const wrapper = mount(UnitsTab, { props: { role: "fj" }, global: { plugins: [router] } })
+  await flushPromises()
+  const card = wrapper.find(`article[data-id="${unit.id}"]`)
+  await card.findAll("button").find(button => button.text() === "申请全网共享")!.trigger("click")
+  await flushPromises()
+  const share = document.querySelector(".share-dialog")!
+  const buttons = () => Array.from(share.querySelectorAll<HTMLButtonElement>("button"))
+  buttons().find(button => button.textContent?.trim() === "指定省份")!.click()
+  await nextTick()
+  const send = vi.spyOn(api, "runKnowledgeAction")
+  const submit = buttons().find(button => button.textContent?.trim() === "提交总部审核")!
+  submit.click()
+  await flushPromises()
+  expect(send).not.toHaveBeenCalled()
+  expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+
+  wrapper.findComponent({ name: "ElCheckboxGroup" }).vm.$emit("update:modelValue", ["浙江", "江苏"])
+  const keepLocal = wrapper.findAllComponents({ name: "ElCheckbox" }).find(checkbox => checkbox.text().includes("保留本省版本"))!
+  keepLocal.vm.$emit("update:modelValue", false)
+  await nextTick()
+  submit.click()
+  await flushPromises()
+  expect(send).not.toHaveBeenCalled()
+  expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+  keepLocal.vm.$emit("update:modelValue", true)
+  await nextTick()
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce("cancel")
+  submit.click()
+  await flushPromises()
+  expect(send).not.toHaveBeenCalled()
+  expect(share.querySelector(".selected-provinces")?.textContent).toContain("浙江、江苏")
+  submit.click()
+  await flushPromises()
+  expect(send).toHaveBeenCalledExactlyOnceWith({ id: unit.id, role: "fj", action: "request-share", shareScope: "指定省份：浙江、江苏" })
+  expect(wrapper.findComponent({ name: "ElDialog" }).props("modelValue")).toBe(false)
   wrapper.unmount()
 }, 15000)
 
@@ -667,4 +751,210 @@ test("智能问答模糊检索已入库的研判案例，并可引用知识", as
   expect(another.find(".similar-card").exists()).toBe(false)
   expect(another.find(".supplement-panel").exists()).toBe(true)
   another.unmount()
+}, 15000)
+
+it("提请专家认证等待确认，取消或关闭时不调用接口", async () => {
+  const api = await import("../src/pages/knowledge-base/api")
+  const mock = await import("../src/pages/knowledge-base/mock")
+  const { default: UnitsTab } = await import("../src/pages/knowledge-base/components/UnitsTab.vue")
+  const unit = (await mock.createKnowledgeUnitApi({ role: "fj", type: "事实结论", title: "二次确认认证样例", content: "测试内容", src: "人工录入", scope: "福建" })).data
+  const router = testRouter()
+  await router.push("/knowledge-base")
+  const wrapper = mount(UnitsTab, { props: { role: "fj" }, global: { plugins: [router] } })
+  await flushPromises()
+  const send = vi.spyOn(api, "runKnowledgeAction")
+  const confirm = vi.mocked(ElMessageBox.confirm)
+  const button = wrapper.findAll(`article[data-id="${unit.id}"] button`).find(item => item.text() === "提请专家认证")!
+  for (const action of ["cancel", "close"]) {
+    confirm.mockRejectedValueOnce(action)
+    await button.trigger("click")
+    await flushPromises()
+    expect(send).not.toHaveBeenCalled()
+  }
+  let accept!: (value: never) => void
+  confirm.mockReturnValueOnce(new Promise((resolve) => {
+    accept = resolve
+  }))
+  await button.trigger("click")
+  await flushPromises()
+  expect(send).not.toHaveBeenCalled()
+  expect(confirm.mock.lastCall?.[0]).toContain(unit.title)
+  accept("confirm" as never)
+  await flushPromises()
+  expect(send).toHaveBeenCalledExactlyOnceWith({ id: unit.id, role: "fj", action: "request-expert", reason: "" })
+  wrapper.unmount()
+}, 15000)
+
+it("确认为本省标签在取消时保留待办，确认后才提交", async () => {
+  const api = await import("../src/pages/knowledge-base/api")
+  const mock = await import("../src/pages/knowledge-base/mock")
+  const { default: TodosTab } = await import("../src/pages/knowledge-base/components/TodosTab.vue")
+  const name = "二次确认标签样例"
+  await mock.manageTaxonomyApi({ role: "qz", action: "add-extension", group: "外贸关税", name })
+  const wrapper = mount(TodosTab, { props: { role: "fj" } })
+  await flushPromises()
+  wrapper.findComponent({ name: "ElPagination" }).vm.$emit("size-change", 50)
+  await flushPromises()
+  const send = vi.spyOn(api, "resolveTag")
+  const row = wrapper.findAll(".todo-table tbody tr").find(item => item.text().includes(name))!
+  const button = row.findAll("button").find(item => item.text() === "确认为本省标签")!
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce("cancel")
+  await button.trigger("click")
+  await flushPromises()
+  expect(send).not.toHaveBeenCalled()
+  expect(wrapper.text()).toContain(name)
+  await button.trigger("click")
+  await flushPromises()
+  expect(send).toHaveBeenCalledExactlyOnceWith({ role: "fj", name, action: "confirm" })
+  wrapper.unmount()
+}, 15000)
+
+it("批量校核只确认一次，取消校核或入库时不提交", async () => {
+  const api = await import("../src/pages/knowledge-base/api")
+  const mock = await import("../src/pages/knowledge-base/mock")
+  const { default: UploadDocument } = await import("../src/pages/knowledge-base/upload.vue")
+  const doc = (await mock.uploadDocumentApi({ role: "fj", name: "二次确认抽取样例.pdf", size: "1 MB", type: "专题报告", scene: "迎峰度夏", tags: ["迎峰度夏"] })).data
+  const extracted = (await mock.startExtractionApi(doc.id, "fj")).data
+  const router = testRouter()
+  await router.push(`/knowledge-base/upload?documentId=${doc.id}`)
+  const wrapper = mount(UploadDocument, { global: { plugins: [router] } })
+  await flushPromises()
+  const review = vi.spyOn(api, "reviewCandidate")
+  const finish = vi.spyOn(api, "completeExtraction")
+  const confirm = vi.mocked(ElMessageBox.confirm)
+  const batch = wrapper.findAll("button").find(button => button.text() === "其余全部确认")!
+  confirm.mockRejectedValueOnce("cancel")
+  await batch.trigger("click")
+  await flushPromises()
+  expect(review).not.toHaveBeenCalled()
+  confirm.mockClear()
+  await batch.trigger("click")
+  await flushPromises()
+  expect(confirm).toHaveBeenCalledTimes(1)
+  expect(review).toHaveBeenCalledTimes(extracted.candidates.length)
+  const complete = wrapper.findAll("button").find(button => button.text() === "完成入库")!
+  confirm.mockRejectedValueOnce("close")
+  await complete.trigger("click")
+  await flushPromises()
+  expect(finish).not.toHaveBeenCalled()
+  expect(router.currentRoute.value.path).toBe("/knowledge-base/upload")
+  await complete.trigger("click")
+  await flushPromises()
+  expect(finish).toHaveBeenCalledExactlyOnceWith(doc.id, "fj")
+  expect(router.currentRoute.value.query.tab).toBe("documents")
+  wrapper.unmount()
+}, 15000)
+
+it("批量校核失败即停止，完成入库等待确认时不重复提交", async () => {
+  const api = await import("../src/pages/knowledge-base/api")
+  const mock = await import("../src/pages/knowledge-base/mock")
+  const { default: UploadDocument } = await import("../src/pages/knowledge-base/upload.vue")
+  const doc = (await mock.uploadDocumentApi({ role: "fj", name: "并发校核.pdf", size: "1 MB", type: "专题报告", scene: "迎峰度夏", tags: ["迎峰度夏"] })).data
+  await mock.startExtractionApi(doc.id, "fj")
+  const router = testRouter()
+  await router.push(`/knowledge-base/upload?documentId=${doc.id}`)
+  const wrapper = mount(UploadDocument, { global: { plugins: [router] } })
+  try {
+    await flushPromises()
+    const review = vi.spyOn(api, "reviewCandidate").mockRejectedValueOnce(new Error("校核失败"))
+    await wrapper.findAll("button").find(button => button.text() === "其余全部确认")!.trigger("click")
+    await flushPromises()
+    expect(review).toHaveBeenCalledTimes(1)
+    review.mockRestore()
+    await wrapper.findAll("button").find(button => button.text() === "其余全部确认")!.trigger("click")
+    await flushPromises()
+    let accept!: (value: never) => void
+    vi.mocked(ElMessageBox.confirm).mockImplementationOnce(() => new Promise(resolve => { accept = resolve }))
+    const finish = vi.spyOn(api, "completeExtraction")
+    const complete = wrapper.findAll("button").find(button => button.text() === "完成入库")!
+    await complete.trigger("click")
+    await complete.trigger("click")
+    expect(finish).not.toHaveBeenCalled()
+    accept("confirm" as never)
+    await flushPromises()
+    expect(finish).toHaveBeenCalledExactlyOnceWith(doc.id, "fj")
+  } finally { wrapper.unmount() }
+}, 15000)
+
+it("取消新增知识保留填写内容，确认后保存", async () => {
+  const api = await import("../src/pages/knowledge-base/api")
+  const { default: NewKnowledge } = await import("../src/pages/knowledge-base/new.vue")
+  const router = testRouter()
+  await router.push("/knowledge-base/new?mode=manual&type=事实结论")
+  const wrapper = mount(NewKnowledge, { global: { plugins: [router] } })
+  await flushPromises()
+  const inputs = wrapper.findAll(".manual-card input")
+  await inputs[2].setValue("二次确认保存内容")
+  await inputs[3].setValue("二次确认保存标题")
+  const send = vi.spyOn(api, "createKnowledgeUnit")
+  const save = wrapper.findAll("button").find(button => button.text() === "保存")!
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce("cancel")
+  await save.trigger("click")
+  await flushPromises()
+  expect(send).not.toHaveBeenCalled()
+  expect((inputs[3].element as HTMLInputElement).value).toBe("二次确认保存标题")
+  expect(router.currentRoute.value.path).toBe("/knowledge-base/new")
+  await save.trigger("click")
+  await flushPromises()
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(router.currentRoute.value.query.tab).toBe("units")
+  wrapper.unmount()
+}, 15000)
+
+it("文档同步和分类维护取消时不提交接口", async () => {
+  const api = await import("../src/pages/knowledge-base/api")
+  const { default: DocumentsTab } = await import("../src/pages/knowledge-base/components/DocumentsTab.vue")
+  const { default: OperationsTab } = await import("../src/pages/knowledge-base/components/OperationsTab.vue")
+  const router = testRouter()
+  await router.push("/knowledge-base")
+  const documents = mount(DocumentsTab, { props: { role: "fj" }, global: { plugins: [router] } })
+  await flushPromises()
+  const sync = vi.spyOn(api, "syncPublishedDocuments")
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce("cancel")
+  await documents.findAll("button").find(button => button.text() === "同步成果")!.trigger("click")
+  await flushPromises()
+  expect(sync).not.toHaveBeenCalled()
+  documents.unmount()
+
+  const operations = mount(OperationsTab, { props: { role: "fj" } })
+  await flushPromises()
+  operations.findComponent({ name: "ElRadioGroup" }).vm.$emit("update:modelValue", "taxonomy")
+  await nextTick()
+  const input = operations.find("input[placeholder=\"二级标签名称\"]")
+  await input.setValue("二次确认维护标签")
+  const taxonomy = vi.spyOn(api, "manageTaxonomy")
+  const add = operations.findAll("button").find(button => button.text() === "添加")!
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce("cancel")
+  await add.trigger("click")
+  await flushPromises()
+  expect(taxonomy).not.toHaveBeenCalled()
+  expect((input.element as HTMLInputElement).value).toBe("二次确认维护标签")
+  await add.trigger("click")
+  await flushPromises()
+  expect(taxonomy).toHaveBeenCalledTimes(1)
+  operations.unmount()
+}, 15000)
+
+it("取消问答分派保留补充内容，确认后才发送", async () => {
+  const api = await import("../src/pages/knowledge-base/api")
+  const { default: QaTab } = await import("../src/pages/knowledge-base/components/QaTab.vue")
+  const wrapper = mount(QaTab, { props: { role: "fj" } })
+  await flushPromises()
+  await wrapper.find(".qa-query input").setValue("二次确认未收录问题 98765")
+  await wrapper.findAll("button").find(button => button.text() === "提问")!.trigger("click")
+  await flushPromises()
+  expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+  const input = wrapper.find(".supplement-panel textarea")
+  await input.setValue("请补充最新依据")
+  const send = vi.spyOn(api, "runQaAction")
+  const submit = wrapper.findAll("button").find(button => button.text() === "发给所选人员补充")!
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce("cancel")
+  await submit.trigger("click")
+  await flushPromises()
+  expect(send).not.toHaveBeenCalled()
+  expect((input.element as HTMLTextAreaElement).value).toBe("请补充最新依据")
+  await submit.trigger("click")
+  await flushPromises()
+  expect(send).toHaveBeenCalledTimes(1)
+  wrapper.unmount()
 }, 15000)

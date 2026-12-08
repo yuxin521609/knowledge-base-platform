@@ -2,12 +2,13 @@
 import type { RoleCode, UnitAction, UnitFilterOptions, UnitTypeCode, UnitView } from "../types"
 import { useRouter } from "vue-router"
 import { getKnowledgeUnit, getKnowledgeUnits, getUnitFilterOptions, runKnowledgeAction } from "../api"
+import { confirmAction } from "../confirm"
 import { actionLabels, qualityLabel } from "../constants"
 import { flowStatus, flowSteps } from "../flow"
 import { getOwnRegion } from "../role"
 
-const props = defineProps<{ role: RoleCode, selectedId?: string }>()
-const emit = defineEmits<{ changed: [], openTodos: [] }>()
+const props = defineProps<{ role: RoleCode, selectedId?: string, shareRequested?: boolean }>()
+const emit = defineEmits<{ changed: [], openTodos: [], shareOpened: [] }>()
 const router = useRouter()
 
 const loading = ref(false)
@@ -29,11 +30,10 @@ const openLogId = ref("")
 const editingId = ref("")
 const editDraft = ref("")
 const shareId = ref("")
+const shareDialog = ref(false)
+const shareTitle = computed(() => units.value.find(unit => unit.id === shareId.value)?.title || "")
 const shareScope = ref("全网")
 const shareProvinces = ref<string[]>([])
-const scopeDialog = ref(false)
-const scopeMode = ref("全网")
-const scopeSelection = ref<string[]>([])
 const provinces = ["北京", "天津", "河北", "山西", "辽宁", "吉林", "黑龙江", "上海", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南", "广东", "广西", "海南", "重庆", "四川", "贵州", "云南", "陕西", "甘肃", "新疆", "蒙东"]
 const desensitized = ref(true)
 const keepLocal = ref(true)
@@ -81,11 +81,17 @@ async function revealSelected(id?: string) {
   if (!id) return
   openLogId.value = id
   expandedId.value = id
-  if (units.value.some(unit => unit.id === id)) return
-  try {
-    const unit = (await getKnowledgeUnit(id, props.role)).data
-    if (props.selectedId === id && !units.value.some(item => item.id === id)) units.value.unshift(unit)
-  } catch { ElMessage.warning("所选知识暂不可查看") }
+  if (!units.value.some(unit => unit.id === id)) {
+    try {
+      const unit = (await getKnowledgeUnit(id, props.role)).data
+      if (props.selectedId === id && !units.value.some(item => item.id === id)) units.value.unshift(unit)
+    } catch { ElMessage.warning("所选知识暂不可查看") }
+  }
+  const selected = units.value.find(unit => unit.id === id)
+  if (props.shareRequested && selected?.actions.includes("request-share")) {
+    await doAction(selected, "request-share")
+    emit("shareOpened")
+  }
 }
 
 function filters(page: number) {
@@ -144,8 +150,8 @@ async function doAction(unit: UnitView, action: UnitAction) {
     return
   }
   if (action === "request-share") {
-    shareId.value = shareId.value === unit.id ? "" : unit.id
-    expandedId.value = unit.id
+    shareId.value = unit.id
+    shareDialog.value = true
     desensitized.value = true
     keepLocal.value = true
     shareScope.value = "全网"
@@ -157,6 +163,8 @@ async function doAction(unit: UnitView, action: UnitAction) {
     try {
       reason = (await ElMessageBox.prompt(action === "verify" ? "请填写后验命中或验证结果" : action === "certify" ? "请填写专家认证意见或参数区间" : "请填写退回原因", actionLabels[action], { inputValidator: value => !!value.trim() || "处理意见不能为空" })).value
     } catch { return }
+  } else if (!await confirmAction(actionLabels[action], unit.title)) {
+    return
   }
   try {
     await runKnowledgeAction({ id: unit.id, role: props.role, action, reason })
@@ -170,6 +178,7 @@ async function doAction(unit: UnitView, action: UnitAction) {
 
 async function saveRevision(unit: UnitView) {
   if (!editDraft.value.trim()) { ElMessage.warning("修改内容不能为空"); return }
+  if (!await confirmAction("保存修改并重新确认", unit.title)) return
   try {
     await runKnowledgeAction({ id: unit.id, role: props.role, action: "revise-return", reason: editDraft.value })
     editingId.value = ""
@@ -187,28 +196,13 @@ async function submitShare() {
     return
   }
   try {
+    if (!await confirmAction("提交共享申请", shareTitle.value || shareId.value)) return
     await runKnowledgeAction({ id: shareId.value, role: props.role, action: "request-share", shareScope: shareScope.value === "全网" ? "全网" : `指定省份：${shareProvinces.value.join("、")}` })
-    shareId.value = ""
+    shareDialog.value = false
     ElMessage.success("已提交总部审核")
     await refresh()
     emit("changed")
   } catch (error) { ElMessage.error((error as Error).message) }
-}
-
-function confirmScope() {
-  if (scopeMode.value === "指定省份" && !scopeSelection.value.length) {
-    ElMessage.warning("请至少选择一个省份")
-    return
-  }
-  shareScope.value = scopeMode.value
-  shareProvinces.value = scopeSelection.value.slice()
-  scopeDialog.value = false
-}
-
-function openScope() {
-  scopeMode.value = shareScope.value
-  scopeSelection.value = shareProvinces.value.slice()
-  scopeDialog.value = true
 }
 
 function showUnconfigured(menu = "因素图谱") {
@@ -303,12 +297,6 @@ watch(() => props.selectedId, id => { void revealSelected(id) })
         <div v-if="openLogId === unit.id && !unit.locked" class="unit-log">
           <div v-for="(entry, index) in unit.log" :key="index"><span>{{ entry[0] }}</span><strong>{{ entry[1] }}</strong><span>{{ entry[2] }}</span><span>{{ entry[3] }}</span></div>
         </div>
-        <div v-if="shareId === unit.id" class="share-panel">
-          <strong>申请全网共享</strong>
-          <div class="kb-actions"><span>申请适用范围</span><el-button v-for="item in ['全网', '指定省份']" :key="item" size="small" :type="shareScope === item ? 'primary' : 'default'" @click="item === '全网' ? (shareScope = '全网', shareProvinces = []) : openScope()">{{ item }}</el-button><span v-if="shareScope === '指定省份'" class="selected-provinces">已选省份：{{ shareProvinces.join('、') }}</span></div>
-          <div><el-checkbox v-model="desensitized">已脱敏（去掉企业名称、用户号）</el-checkbox><el-checkbox v-model="keepLocal">保留本省版本，调用时本省仍优先</el-checkbox></div>
-          <div class="kb-actions"><el-button size="small" @click="shareId = ''">取消</el-button><el-button size="small" type="primary" @click="submitShare">提交总部审核</el-button></div>
-        </div>
         </div>
       </article>
       </div>
@@ -316,7 +304,18 @@ watch(() => props.selectedId, id => { void revealSelected(id) })
     <el-pagination class="unit-pagination" background :current-page="currentPage" :page-size="pageSize" :page-sizes="[10, 20, 50]" :total="total" layout="total, prev, pager, next, sizes, jumper" @current-change="loadPage" @size-change="changePageSize" />
     <el-empty v-if="enumsError" description="知识枚举加载失败" />
     <el-empty v-else-if="!loading && !units.length" description="当前筛选条件下暂无知识单元" />
-    <el-dialog v-model="scopeDialog" title="选择共享范围" width="620px"><div class="scope-dialog-body"><span>共享范围</span><div class="kb-actions"><el-button :type="scopeMode === '全网' ? 'primary' : 'default'" @click="scopeMode = '全网'">全网</el-button><el-button :type="scopeMode === '指定省份' ? 'primary' : 'default'" @click="scopeMode = '指定省份'">指定省份</el-button></div><template v-if="scopeMode === '指定省份'"><span>选择省份（可多选）</span><el-checkbox-group v-model="scopeSelection" class="province-choices"><el-checkbox v-for="province in provinces" :key="province" :value="province">{{ province }}</el-checkbox></el-checkbox-group></template><div class="selected-provinces">{{ scopeMode === '全网' ? '全网共享' : scopeSelection.length ? `已选 ${scopeSelection.length} 个省份：${scopeSelection.join('、')}` : '尚未选择省份' }}</div></div><template #footer><el-button @click="scopeDialog = false">取消</el-button><el-button type="primary" @click="confirmScope">确认范围</el-button></template></el-dialog>
+    <el-dialog v-model="shareDialog" class="share-dialog" title="申请全网共享" width="min(620px, calc(100vw - 32px))" align-center append-to-body :close-on-click-modal="false">
+      <div class="share-dialog-body">
+        <strong class="share-target">{{ shareTitle }}</strong>
+        <div class="share-scope"><span>申请适用范围</span><el-button v-for="item in ['全网', '指定省份']" :key="item" size="small" :type="shareScope === item ? 'primary' : 'default'" @click="shareScope = item; shareProvinces = []">{{ item }}</el-button></div>
+        <template v-if="shareScope === '指定省份'">
+          <el-checkbox-group v-model="shareProvinces" class="province-choices"><el-checkbox v-for="province in provinces" :key="province" :value="province">{{ province }}</el-checkbox></el-checkbox-group>
+          <div class="selected-provinces">{{ shareProvinces.length ? `已选 ${shareProvinces.length} 个省份：${shareProvinces.join('、')}` : '请选择共享省份（可多选）' }}</div>
+        </template>
+        <div class="share-checks"><el-checkbox v-model="desensitized">已脱敏（去掉企业名称、用户号）</el-checkbox><el-checkbox v-model="keepLocal">保留本省版本，调用时本省仍优先</el-checkbox></div>
+      </div>
+      <template #footer><el-button @click="shareDialog = false">取消</el-button><el-button type="primary" @click="submitShare">提交总部审核</el-button></template>
+    </el-dialog>
   </div>
 </template>
 
@@ -411,9 +410,8 @@ watch(() => props.selectedId, id => { void revealSelected(id) })
 }
 .unit-flow-label { margin-right: 6px; color: #56616f; }
 .unit-return { color: #9a3412; font-size: 12px; font-weight: 600; }
-.province-choices { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.province-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 4px; }
 .province-choices :deep(.kb-checkbox) { margin-right: 0; }
-.scope-dialog-body { display: flex; flex-direction: column; gap: 12px; }
 .selected-provinces { color: #2455c8; font-size: 12px; font-weight: 600; }
 .unit-flow-step { padding: 2px 8px; border-radius: 10px; background: #f4f6f9; color: #a0a9b6; white-space: nowrap; }
 .unit-flow-step[data-state="done"] { background: #e7f6ec; color: #1b6b36; }
@@ -430,17 +428,52 @@ watch(() => props.selectedId, id => { void revealSelected(id) })
   > div { display: grid; grid-template-columns: 90px 140px 120px 1fr; gap: 12px; padding: 4px 0; }
 }
 
-.share-panel {
-  grid-column: 1 / -1;
+:global(.share-dialog) {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 14px;
-  padding: 16px;
-  border: 1px solid #c7d7f5;
-  border-radius: 10px;
-  background: #f6f9ff;
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+}
+:global(.share-dialog .kb-dialog__body) {
+  min-height: 0;
+  overflow-y: auto;
+}
+:global(.share-dialog .kb-dialog__footer) {
+  flex-shrink: 0;
+}
+.share-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   font-size: 13px;
+}
+.share-target {
+  color: #172b4d;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.share-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.share-scope :deep(.kb-button + .kb-button) {
+  margin-left: 0;
+}
+.share-checks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.share-checks :deep(.kb-checkbox) {
+  height: auto;
+  margin-right: 0;
+}
+.share-checks :deep(.kb-checkbox__label) {
+  line-height: 1.6;
+  white-space: normal;
 }
 
 @media (max-width: 900px) {
