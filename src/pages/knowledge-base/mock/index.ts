@@ -84,7 +84,7 @@ function initialState(): MockState {
     expertMention: {},
     extensions: structuredClone(seed.extensions),
     taxonomy: structuredClone(seed.taxonomy),
-    typeTemplates: { "常规报告": ["研判案例", "事实结论"], "专题报告": ["分析方法", "因素机理"], "领导问答": ["问答对"], "常态分析": ["因素机理"] },
+    typeTemplates: { "常规报告": ["研判案例", "事实结论"], "专题报告": ["分析方法", "因素机理"], "智能问答": ["问答对"], "常态分析": ["因素机理"] },
     taxonomyVersions: ["v2.4 · 2026-11-08 · 统一分类与抽取模板更新"],
     typeRequests: [],
     permissions: initialPermissions(),
@@ -106,7 +106,7 @@ function db() {
     state.documentAccess ||= {}
     state.extensions ||= structuredClone(seed.extensions)
     state.taxonomy ||= structuredClone(seed.taxonomy)
-    state.typeTemplates ||= { "常规报告": ["研判案例", "事实结论"], "专题报告": ["分析方法", "因素机理"], "领导问答": ["问答对"], "常态分析": ["因素机理"] }
+    state.typeTemplates ||= { "常规报告": ["研判案例", "事实结论"], "专题报告": ["分析方法", "因素机理"], "智能问答": ["问答对"], "常态分析": ["因素机理"] }
     state.taxonomyVersions ||= ["v2.4 · 2026-11-08 · 统一分类与抽取模板更新"]
     state.typeRequests ||= []
     state.permissions ||= initialPermissions()

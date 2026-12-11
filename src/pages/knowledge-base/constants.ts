@@ -1,6 +1,16 @@
+/*
+ * @Description:
+ * @Author: huww 2967725623@qq.com
+ * @Date: 2026-12-02 09:15:52
+ * @LastEditors: huww 2967725623@qq.com
+ * @LastEditTime: 2026-12-11 14:46:36
+ * @FilePath: \knowledge-base-platform\src\pages\knowledge-base\constants.ts
+ *
+ * Copyright (c) 2026 by huww, All Rights Reserved.
+ */
 import type { QualityLevel, UnitAction, UnitFilterOptions } from "./types"
 
-export const knowledgeTypes = ["事实结论", "因素机理", "分析方法", "问答对", "研判案例", "流程知识"] as const
+export const knowledgeTypes = ["事实结论", "分析方法", "流程知识", "因素机理", "研判案例", "问答对"] as const
 export const qualityLabels = ["草稿", "本单位认可", "专家认证", "后验验证"] as const
 
 export const unitFilterOptions: UnitFilterOptions = {

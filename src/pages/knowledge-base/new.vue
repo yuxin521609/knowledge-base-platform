@@ -127,7 +127,7 @@ async function save() {
     <div class="flow-topbar"><div class="flow-breadcrumb"><el-button link @click="backToUnits">知识单元</el-button><span>/</span><span>新增知识</span></div><el-button class="flow-back" @click="backToUnits">← 返回知识列表</el-button></div>
     <h2>新增知识：选一种方式</h2>
     <div class="entry-grid">
-      <button class="entry-card" @click="router.push({ path: '/knowledge-base/upload', query: { from: 'new' } })"><strong>上传文档 <el-tag size="small">推荐</el-tag></strong><span>主入口。月报、专题、领导问答记录、常态分析；按模板抽成知识单元，逐条确认</span></button>
+      <button class="entry-card" @click="router.push({ path: '/knowledge-base/upload', query: { from: 'new' } })"><strong>上传文档 <el-tag size="small">推荐</el-tag></strong><span>主入口。月报、专题、智能问答记录、常态分析；按模板抽成知识单元，逐条确认</span></button>
       <button class="entry-card" :class="{ selected: entry === 'manual' }" @click="entry = 'manual'"><strong>直接录入</strong><span>没有现成文档时用，比如基层刚跟踪到的情况、一条经验；按类目表单填</span></button>
       <button class="entry-card" @click="router.push({ path: '/knowledge-base', query: { tab: 'documents', source: 'experience' } })"><strong>从经验成果库选</strong><span>已发布成果不重复上传，选中后按模板抽取</span></button>
     </div>

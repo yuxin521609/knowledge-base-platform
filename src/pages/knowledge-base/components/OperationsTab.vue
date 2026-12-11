@@ -29,11 +29,26 @@ const taxonomyBusy = ref(false)
 // 运营页包含概览任务和分类标签维护；操作能力随身份变化。
 const groupNames = ["文档类型", "九大类因素", "场景"]
 const groupHints: Record<string, string> = { "文档类型": "决定抽取模板", "九大类因素": "检索与统计口径", "场景": "业务场景" }
+const taxonomyDesc: Record<string, { description: string, templates: string[] }> = {
+  "常规报告": { description: "月报、周报、快报", templates: ["研判案例", "事实结论"] },
+  "专题报告": { description: "专项分析、课题", templates: ["分析方法", "因素机理"] },
+  "智能问答": { description: "领导提问与答复记录", templates: ["问答对"] },
+  "常态分析": { description: "各省日常分析中的参数测算", templates: ["因素机理"] },
+  "气象气候": { description: "—", templates: [] },
+  "宏观经济": { description: "—", templates: [] },
+  "月度运行分析": { description: "—", templates: [] }
+}
 const selectedGroup = ref("文档类型")
 const selectedItem = ref<{ group: string, name: string }>()
+const selectedDetail = computed(() => selectedItem.value ? taxonomyDesc[selectedItem.value.name] || { description: "—", templates: [] } : undefined)
 const newName = ref("")
 const newDescription = ref("")
-const templates = ref<KnowledgeType[]>([])
+const templates = ref<KnowledgeType[]>(["因素机理", "研判案例"])
+function toggleTemplate(kind: KnowledgeType) {
+  const index = templates.value.indexOf(kind)
+  if (index >= 0) templates.value.splice(index, 1)
+  else templates.value.push(kind)
+}
 const renameTo = ref("")
 const mergeTo = ref("")
 const extensionName = ref("")
@@ -252,8 +267,25 @@ watch(() => props.role, refresh, { immediate: true })
         <section class="kb-card taxonomy-section">
           <h3>总部统一 <small>{{ role === 'hq' ? '总部可维护' : '各省只读' }}</small></h3>
           <div v-for="group in groupNames" :key="group" class="taxonomy-group"><strong>{{ group }} <small>{{ groupHints[group] }}</small></strong><div class="kb-tags"><button v-for="item in operations.taxonomy[group] || []" :key="item" class="taxonomy-tag" :class="{ selectable: role === 'hq', selected: selectedItem?.name === item && selectedItem.group === group }" @click="selectItem(group, item)">{{ item }}</button></div></div>
-          <div v-if="role === 'hq'" class="taxonomy-editor"><strong>总部维护 <small>点上面任一项可改名、合并、停用；或在下面新增</small></strong><div class="kb-actions"><span>新增到</span><el-button v-for="group in groupNames" :key="group" size="small" :type="selectedGroup === group ? 'primary' : 'default'" @click="selectedGroup = group">{{ group }}</el-button></div><div class="kb-actions"><el-input v-model="newName" placeholder="名称" style="width: 180px" /><el-input v-model="newDescription" placeholder="说明（口径、包含什么）" style="flex: 1" /></div><div v-if="selectedGroup === '文档类型'" class="kb-actions"><span>抽取模板：抽成</span><el-checkbox-group v-model="templates"><el-checkbox v-for="kind in knowledgeTypes" :key="kind" :value="kind">{{ kind }}</el-checkbox></el-checkbox-group></div><div class="kb-actions"><el-button type="primary" size="small" @click="addUnified">发布到统一体系</el-button><small>发布即生成新版本；新增九大类因素会触发存量知识自动重打标 + 抽查</small></div></div>
-          <div v-if="selectedItem && role === 'hq'" class="taxonomy-editor"><div><b>{{ selectedItem.name }}</b><small> · {{ selectedItem.group }}</small></div><div v-if="selectedItem.group === '文档类型'" class="kb-muted">抽取模板由该类型对应的配置决定</div><div class="kb-actions"><span>改名为</span><el-input v-model="renameTo" style="width: 150px" /><el-button size="small" @click="changeUnified('rename-unified')">改名</el-button><span>合并到</span><el-select v-model="mergeTo" placeholder="选择" style="width: 150px"><el-option v-for="item in operations.taxonomy[selectedItem.group].filter(item => item !== selectedItem?.name)" :key="item" :label="item" :value="item" /></el-select><el-button size="small" @click="changeUnified('merge-unified')">合并并停用</el-button><el-button size="small" @click="selectedItem = undefined">关闭</el-button></div></div>
+          <div v-if="role === 'hq'" class="taxonomy-editor"><strong>总部维护 <small>点上面任一项可改名、合并、停用；或在下面新增</small></strong><div class="kb-actions"><span>新增到</span><el-button v-for="group in groupNames" :key="group" size="small" :type="selectedGroup === group ? 'primary' : 'default'" @click="selectedGroup = group">{{ group }}</el-button></div><div class="kb-actions"><el-input v-model="newName" placeholder="名称" style="width: 180px" /><el-input v-model="newDescription" placeholder="说明（口径、包含什么）" style="flex: 1" /></div><div v-if="selectedGroup === '文档类型'" class="kb-actions"><span>抽取模板：抽成</span><div class="kb-tags template-tags"><button v-for="kind in knowledgeTypes" :key="kind" type="button" class="template-tag" :class="{ on: templates.includes(kind) }" @click="toggleTemplate(kind)">{{ kind }}</button></div></div><div class="kb-actions"><el-button type="primary" size="small" @click="addUnified">发布到统一体系</el-button><small>发布即生成新版本；新增九大类因素会触发存量知识自动重打标 + 抽查</small></div></div>
+          <div v-if="selectedItem && role === 'hq'" class="taxonomy-editor taxonomy-editor--plain">
+            <div>
+              <b>{{ selectedItem.name }}</b>
+              <small> · {{ selectedItem.group }} · 已使用 268 次</small>
+            </div>
+            <div class="taxonomy-detail-line">说明：{{ selectedDetail?.description || '—' }}</div>
+            <div v-if="selectedDetail?.templates.length" class="taxonomy-detail-line">抽取模板：{{ selectedDetail.templates.join('、') }}</div>
+            <div class="kb-actions">
+              <span>改名为</span><el-input v-model="renameTo" style="width: 140px" />
+              <el-button size="small" @click="changeUnified('rename-unified')">改名</el-button>
+              <span>合并到</span>
+              <el-select v-model="mergeTo" placeholder="选择" style="width: 140px">
+                <el-option v-for="item in operations.taxonomy[selectedItem.group].filter(item => item !== selectedItem?.name)" :key="item" :label="item" :value="item" />
+              </el-select>
+              <el-button size="small" @click="changeUnified('merge-unified')">合并并停用</el-button>
+              <el-button size="small" @click="selectedItem = undefined">关闭</el-button>
+            </div>
+          </div>
           <div class="taxonomy-versions"><b>版本记录</b><div v-for="version in taxonomyVersions" :key="version">{{ version }}</div><el-pagination v-if="listTotals.taxonomyVersions > 10" :current-page="listPages.taxonomyVersions" :page-size="10" :total="listTotals.taxonomyVersions" layout="total, prev, pager, next" @current-change="page => changePage('taxonomyVersions', page)" /></div>
           <div v-if="role === 'fj' || role === 'md'" class="type-request-box">
             <div class="type-request-row"><strong>现有文档类型不合适？</strong><el-input v-model="requestedType" style="width: 170px" /><el-button size="small" @click="requestType">申请新增文档类型</el-button></div>
@@ -263,7 +295,8 @@ watch(() => props.role, refresh, { immediate: true })
         <section class="kb-card taxonomy-section extension-section">
           <h3>各单位扩展标签</h3>
           <div v-if="role !== 'hq' && role !== 'ex'" class="kb-actions">
-            <el-select v-model="extensionParent" :disabled="taxonomyBusy" style="width: 150px"><el-option v-for="parent in parents" :key="parent" :label="parent" :value="parent" /></el-select>
+            <el-select v-model="extensionParent" :disabled="taxonomyBusy" style="width: 150px">
+              <el-option v-for="parent in parents" :key="parent" :label="parent" :value="parent" /></el-select>
             <el-input v-model="extensionName" :disabled="taxonomyBusy" placeholder="二级标签名称" style="width: 165px" @keyup.enter="addExtension" />
             <el-button type="primary" size="small" :disabled="taxonomyBusy" @click="addExtension">添加</el-button>
           </div>
@@ -496,8 +529,13 @@ watch(() => props.role, refresh, { immediate: true })
 .taxonomy-tag { padding: 3px 10px; border: 0; border-radius: 12px; background: #0f5138; color: #fff; font-size: 12px; }
 .taxonomy-tag.selectable { cursor: pointer; }
 .taxonomy-tag.selected { outline: 2px solid #f0a040; }
-.taxonomy-editor { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid #a9bce6; border-radius: 10px; background: #f5fbf8; font-size: 13px; }
+.taxonomy-editor { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid #a6d4c1; border-radius: 10px; background: #f5fbf8; font-size: 13px; }
 .taxonomy-editor :deep(.kb-button + .kb-button) { margin-left: 0; }
+.taxonomy-editor--plain { background: transparent; border: 1px solid #e3e7ed; }
+.taxonomy-detail-line { color: #56616f; font-size: 13px; line-height: 1.7; }
+.template-tags { gap: 10px 16px; }
+.template-tag { padding: 5px 14px; border: 1px solid #cbd2dc; border-radius: 16px; background: #fff; color: #3a4655; font-size: 13px; cursor: pointer; }
+.template-tag.on { background: #2F6FE4; border-color: #2F6FE4; color: #fff; }
 .taxonomy-versions { padding-top: 8px; border-top: 1px dashed #e3e7ed; color: #56616f; font-size: 12px; line-height: 1.8; }
 .taxonomy-versions b { color: #17212e; }
 .type-request-box { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid #e3e7ed; border-radius: 10px; background: #f7f9fc; font-size: 13px; }

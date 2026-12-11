@@ -34,7 +34,7 @@ const extractionStages = ["上传文档", "解析原文并生成候选知识"]
 const templates = ref<Record<string, KnowledgeType[]>>({
   "常规报告": ["研判案例", "事实结论"],
   "专题报告": ["分析方法", "因素机理"],
-  "领导问答": ["问答对"],
+  "智能问答": ["问答对"],
   "常态分析": ["因素机理"]
 })
 const fromDocument = typeof route.query.documentId === "string"
@@ -198,7 +198,7 @@ async function finish() {
       </div>
       <div v-else class="file-picker">
         <label class="file-plus" title="选择文件">＋<input type="file" accept=".pdf,.docx,.xls,.xlsx" @change="pickFile"></label>
-        <strong>选择文件（Word、PDF、Excel，或领导问答记录）</strong>
+        <strong>选择文件（Word、PDF、Excel，或智能问答记录）</strong>
         <label class="file-input">从本地选择文件<input type="file" accept=".pdf,.docx,.xls,.xlsx" @change="pickFile"></label>
         <span v-if="selectedFile" class="selected-file">已选择：{{ fileName }}</span>
         <p v-if="samples.length" class="flow-hint">原型示例文件</p>
