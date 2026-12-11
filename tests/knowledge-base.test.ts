@@ -1,3 +1,4 @@
+import type { KnowledgeUnit } from "../src/pages/knowledge-base/types"
 import { flushPromises, mount } from "@vue/test-utils"
 import { ElMessageBox } from "element-plus"
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest"
@@ -968,4 +969,19 @@ it("取消问答分派保留补充内容，确认后才发送", async () => {
   await flushPromises()
   expect(send).toHaveBeenCalledTimes(1)
   wrapper.unmount()
+}, 15000)
+
+it("流转步骤与原型一致：地市、省级、总部三种来源", async () => {
+  const { flowSteps } = await import("../src/pages/knowledge-base/flow")
+  const base: KnowledgeUnit = { id: "T1", type: "研判案例", title: "标题", content: "正文", src: "出处", scope: "福建", until: "2026-12", by: "张三", lib: "福建", city: "泉州", lv: 2, stage: "p", cites: 0, hit: "—", log: [] }
+  const labels = (unit: KnowledgeUnit) => flowSteps(unit).map(step => step.label)
+  // 专家认证在入省级库之前，且没有单独的“省级认可专家认证”节点。
+  expect(labels(base)).toEqual(["地市录入", "地市确认", "省级审核", "专家认证", "入省级库", "后验验证", "申请共享", "总部审核", "入通用库"])
+  expect(labels({ ...base, city: undefined })).toEqual(["省级录入", "省级审核", "专家认证", "入省级库", "后验验证", "申请共享", "总部审核", "入通用库"])
+  expect(labels({ ...base, city: undefined, lib: "通用库" })).toEqual(["总部录入", "总部认可", "专家认证", "后验验证"])
+  // 事实结论不走共享流程。
+  expect(labels({ ...base, type: "事实结论" })).toEqual(["地市录入", "地市确认", "省级审核", "专家认证", "入省级库", "后验验证"])
+  // 退回件固定高亮地市确认。
+  const returned = flowSteps({ ...base, lv: 0, stage: "c0", returnReason: "补充证据" })
+  expect(returned.find(step => step.state === "current")?.label).toBe("地市确认")
 }, 15000)
