@@ -599,7 +599,7 @@ function makeTodos(role: RoleCode): TodoItem[] {
       id: `unit-${unit.id}`, title: unit.title, category: unit.stage === "s" ? "共享申请" : pendingExpertReview ? "专家认证复核" : unit.returnReason ? "退回修改" : "知识审核",
       sourceId: unit.id, actions, status: pendingExpertReview ? "待省认可" : unit.returnReason ? "待修改" : unit.stage, owner: unit.by, content: unit.content,
       note: unit.stage === "s" ? `申请范围：${unit.shareScope || "同类省份"} · 质量：${unit.lv} · 被引用 ${unit.cites} 次` : pendingExpertReview ? `专家意见：${unit.log.at(-1)?.[3] || "—"}` : unit.returnReason ? `退回意见：${unit.returnReason}` : role === "ex" && unit.log.at(-1)?.[2] === "退回专家修改" ? `省级退回意见：${unit.log.at(-1)?.[3]}` : `出处：${unit.src} · 贡献：${unit.by}`,
-      checks: unit.stage === "s" ? ["去重：通用库无相同知识", "口径：与总部规范一致", `后验：${unit.hit}`, `适用范围：${unit.shareScope || "同类省份"}，需标注`] : undefined
+      checks: unit.stage === "s" ? ["去重：通用库无相同知识", "口径：与总部规范一致", `后验：${unit.hit}`, `适用范围：${unit.shareScope || "同类省份"}，需标注`] : actions.includes("approve-province") ? ["与本省去重：无重复", "口径：符合省级规范", `适用范围：${unit.scope || "同类省份"}`] : undefined
     }] : []
   })
   const accessTasks: TodoItem[] = Object.entries(db().access).filter(([, request]) => request.status === "pending" && request.lib === own.lib && !own.city).map(([key, request]) => ({

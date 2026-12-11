@@ -132,20 +132,17 @@ test("待办按钮按原型完成省级加急认证、专家反馈和总部试�
   const { default: TodosTab } = await import("../src/pages/knowledge-base/components/TodosTab.vue")
   const province = mount(TodosTab, { props: { role: "fj" }, attachTo: document.body })
   await flushPromises()
-  const cityTask = province.findAll(".todo-table tbody tr").find(row => row.text().includes("晋江鞋服企业春节后复工偏慢"))!
+  const cityTask = province.findAll(".todo-card").find(row => row.text().includes("晋江鞋服企业春节后复工偏慢"))!
   expect(cityTask.find(".todo-kind").text()).toBe("地市提交")
   expect(cityTask.find(".todo-kind").classes()).toContain("todo-kind--green")
   expect(cityTask.find(".todo-title").text()).toContain("泉州市：")
   expect(cityTask.find(".todo-status").text()).toBe("待省审核")
   expect(province.findAll(".todo-status").some(status => status.text() === "待认可")).toBe(true)
   expect(cityTask.find(".todo-meta").text()).toContain("出处")
-  await cityTask.trigger("click")
-  expect(province.find(".todo-detail-meta").text()).toContain("提交人")
-  await cityTask.find(".el-table__expand-icon").trigger("click")
-  expect(province.find(".todo-detail-meta").exists()).toBe(false)
+  expect(cityTask.text()).toContain("贡献")
   expect(cityTask.findAll(".todo-actions button").map(button => button.text())).toEqual(["退回地市", "通过并提请专家认证", "通过，入省级库"])
   expect(cityTask.text()).toContain("通过，入省级库")
-  const tagTask = province.findAll(".todo-table tbody tr").find(row => row.text().includes("鞋服出口"))!
+  const tagTask = province.findAll(".todo-card").find(row => row.text().includes("鞋服出口"))!
   expect(tagTask.find(".todo-kind").classes()).toContain("todo-kind--orange")
   expect(tagTask.findAll(".todo-actions button").map(button => button.text())).toEqual(["合并到已有标签", "确认为本省标签"])
   await cityTask.findAll("button").find(button => button.text() === "通过并提请专家认证")!.trigger("click")
@@ -159,7 +156,7 @@ test("待办按钮按原型完成省级加急认证、专家反馈和总部试�
 
   const expert = mount(TodosTab, { props: { role: "ex" } })
   await flushPromises()
-  const expertTask = expert.findAll(".todo-table tbody tr").find(row => row.text().includes("晋江鞋服企业春节后复工偏慢"))!
+  const expertTask = expert.findAll(".todo-card").find(row => row.text().includes("晋江鞋服企业春节后复工偏慢"))!
   expect(expertTask.text()).toContain("认证通过")
   await expertTask.findAll("button").find(button => button.text() === "提修改意见")!.trigger("click")
   await flushPromises()
@@ -183,7 +180,7 @@ test("待办按钮按原型完成省级加急认证、专家反馈和总部试�
 
   const headquarters = mount(TodosTab, { props: { role: "hq" } })
   await flushPromises()
-  const shareTask = headquarters.findAll(".todo-table tbody tr").find(row => row.text().includes("赤峰农排 2026-05 预测偏低复盘"))!
+  const shareTask = headquarters.findAll(".todo-card").find(row => row.text().includes("赤峰农排 2026-05 预测偏低复盘"))!
   await shareTask.findAll("button").find(button => button.text() === "先在 2 个同类省试用")!.trigger("click")
   await flushPromises()
   const trial = (await mock.getKnowledgeUnitApi("C2", "hq")).data
@@ -796,7 +793,7 @@ it("确认为本省标签在取消时保留待办，确认后才提交", async (
   wrapper.findComponent({ name: "ElPagination" }).vm.$emit("size-change", 50)
   await flushPromises()
   const send = vi.spyOn(api, "resolveTag")
-  const row = wrapper.findAll(".todo-table tbody tr").find(item => item.text().includes(name))!
+  const row = wrapper.findAll(".todo-card").find(item => item.text().includes(name))!
   const button = row.findAll("button").find(item => item.text() === "确认为本省标签")!
   vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce("cancel")
   await button.trigger("click")

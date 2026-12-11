@@ -10,13 +10,12 @@ const emit = defineEmits<{ changed: [], openUnit: [id: string] }>()
 const listRoot = ref<HTMLElement>()
 const pageSize = ref(10)
 const { items: todos, total, currentPage, loading, loadPage, refresh } = useInfinitePage(listRoot, async page => (await getTodos(props.role, page, pageSize.value)).data)
-function changePageSize(size: number) { pageSize.value = size; currentPage.value = 1; void refresh() }
-const expandedTodoId = ref("")
-const toggleTodo = (id: string) => { expandedTodoId.value = expandedTodoId.value === id ? "" : id }
-function onTodoRowClick(todo: TodoItem, event: MouseEvent) {
-  if ((event.target as HTMLElement).closest('[class*="table__expand-icon"]')) return
-  toggleTodo(todo.id)
+function changePageSize(size: number) { 
+  pageSize.value = size; 
+  currentPage.value = 1; 
+  void refresh() 
 }
+const expandedTodoId = ref("")
 const supplementDraft = reactive<Record<string, string>>({})
 const expertDialog = ref(false)
 const scopeDialog = ref(false)
@@ -129,15 +128,6 @@ function secondaryActions(todo: TodoItem) {
   return todo.actions.filter(action => !primaryActions.includes(action)).sort((left, right) => Number(rejectActions.includes(right)) - Number(rejectActions.includes(left)))
 }
 
-const todoDescription = computed(() => ({
-  fj: "审核地市提交（通过入省级库 / 退回地市并附意见）、认可本省自动抽取的知识、确认地市新建的标签、处理他省查看申请。后验验证的知识在“知识单元”里申请全网共享。",
-  md: "审核地市提交（通过入省级库 / 退回地市并附意见）、认可本省自动抽取的知识、确认地市新建的标签、处理他省查看申请。后验验证的知识在“知识单元”里申请全网共享。",
-  qz: "本市上传或报告自动抽取的知识，先由地市确认，再提交省公司审核；省级通过才进入省级库，全省可调用。退回的会带审核意见。",
-  cf: "本市上传或报告自动抽取的知识，先由地市确认，再提交省公司审核；省级通过才进入省级库，全省可调用。退回的会带审核意见。",
-  hq: "省级知识后验验证后申请升级：总部核查去重、口径、适用范围，可直接发布、按共享省份发布或退回。另处理标签纳入、文档类型新增申请。",
-  ex: "柔性专家不用常驻：认证推给你的知识、对不确定的因素给出区间、被 @ 参与研判。你的认证记录和命中率形成专家画像。"
-})[props.role])
-
 async function handle(todo: TodoItem, action: string) {
   // 按待办动作分派到对应业务接口；需要补充信息的动作先打开选择或输入界面。
   if (action === "revise-return") { emit("openUnit", todo.sourceId); return }
@@ -232,7 +222,8 @@ async function confirmScope() {
     await runKnowledgeAction({ id: activeTodo.value.sourceId, role: props.role, action: "publish", shareScope })
     scopeDialog.value = false
     ElMessage.success("已发布到通用库")
-    await refresh(); emit("changed")
+    await refresh(); 
+    emit("changed")
   } catch (error) { ElMessage.error((error as Error).message) }
 }
 
@@ -244,7 +235,8 @@ async function confirmMerge() {
     await resolveTag({ role: props.role, name: activeTodo.value.sourceId, action: "merge", target: mergeTarget.value })
     mergeDialog.value = false
     ElMessage.success(`已合并到「${mergeTarget.value}」`)
-    await refresh(); emit("changed")
+    await refresh(); 
+    emit("changed")
   } catch (error) { ElMessage.error((error as Error).message) }
 }
 
@@ -255,36 +247,30 @@ watch(todos, items => items.forEach(item => { if (item.content && supplementDraf
 <template>
   <!-- 待办卡片根据业务动作展示对应输入项和处理按钮。 -->
   <div class="todos-layout" v-loading="loading">
-    <div class="kb-toolbar todo-toolbar"><span class="kb-toolbar-title">{{ role === 'ex' ? '专家工作台' : role === 'hq' ? '总部审核' : role === 'fj' || role === 'md' ? '省级审核' : '地市确认与提交' }}</span></div>
-    <p class="todo-description">{{ todoDescription }}</p>
+    <div class="kb-toolbar todo-toolbar"><span class="kb-toolbar-title">{{ role === 'ex' ? '专家工作台' : role === 'hq' ? '总部待办' : role === 'fj' || role === 'md' ? '省公司待办' : '地市公司待办' }}</span></div>
     <div v-if="role === 'ex'" class="kb-card expert-profile"><b>专家画像：</b>王教授 · 擅长纺织、外贸、出口订单传导 · 近一年认证 46 条、被 @ 研判 12 次 · 认证知识平均命中率 87%</div>
     <div ref="listRoot" class="todo-list-scroll">
-      <el-table :data="todos" class="todo-table" height="100%" row-key="id" :expand-row-keys="expandedTodoId ? [expandedTodoId] : []" empty-text="当前身份暂无待办" @row-click="(todo, _column, event) => onTodoRowClick(todo as TodoItem, event)" @expand-change="(todo, expandedRows) => expandedTodoId = Array.isArray(expandedRows) && expandedRows.some((row: TodoItem) => row.id === (todo as TodoItem).id) ? (todo as TodoItem).id : ''">
-        <el-table-column type="expand" width="48">
-          <template #default="scope">
-            <div class="todo-detail">
-              <div class="todo-detail-title">{{ todoTitle(scope.row as TodoItem) }}</div>
-              <div v-if="todoContent(scope.row as TodoItem)" class="todo-content">{{ todoContent(scope.row as TodoItem) }}</div>
-              <div v-if="todoMeta(scope.row as TodoItem)" class="todo-meta">{{ todoMeta(scope.row as TodoItem) }}</div>
-              <div class="todo-detail-meta">状态：{{ todoStatus(scope.row as TodoItem) }} · 提交人：{{ scope.row.owner }}</div>
-              <div v-if="scope.row.checks?.length" class="todo-checks"><span v-for="check in scope.row.checks" :key="check" :class="{ 'todo-check--warning': check.startsWith('!') }">{{ check.startsWith('✓') || check.startsWith('!') ? '' : '✓ ' }}{{ check }}</span></div>
-              <el-input v-if="scope.row.category === '被 @' && scope.row.actions.length" v-model="expertReply" type="textarea" :rows="4" placeholder="请填写回复内容" class="supplement-input" @click.stop />
-              <el-input v-if="scope.row.category === '问答补充'" v-model="supplementDraft[scope.row.id]" type="textarea" :rows="3" :placeholder="scope.row.content ? '核对补充回答，可修改后确认入库' : '写出答复要点和依据'" class="supplement-input" @click.stop />
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="类型" width="118"><template #default="scope"><span class="todo-kind" :class="`todo-kind--${todoTone(scope.row as TodoItem)}`">{{ todoKind(scope.row as TodoItem) }}</span></template></el-table-column>
-        <el-table-column label="待办事项" min-width="260" show-overflow-tooltip><template #default="scope"><span class="todo-title">{{ todoTitle(scope.row as TodoItem) }}</span></template></el-table-column>
-        <el-table-column label="内容摘要" min-width="300" show-overflow-tooltip><template #default="scope"><span class="todo-summary">{{ todoContent(scope.row as TodoItem) || '—' }}</span></template></el-table-column>
-        <el-table-column label="出处 / 说明" min-width="240" show-overflow-tooltip><template #default="scope"><span class="todo-meta">{{ todoMeta(scope.row as TodoItem) || '—' }}</span></template></el-table-column>
-        <el-table-column label="状态" width="110"><template #default="scope"><span class="todo-status">{{ todoStatus(scope.row as TodoItem) }}</span></template></el-table-column>
-        <el-table-column label="操作" min-width="370" align="left"><template #default="scope"><div class="todo-actions" @click.stop>
-          <el-button v-if="scope.row.actions.some((action: string) => action === 'submit-province')" class="kb-list-action kb-list-action--secondary" size="small" @click="holdCity">暂不提交</el-button>
-          <el-button v-for="action in secondaryActions(scope.row as TodoItem)" :key="action" size="small" :class="['kb-list-action', rejectActions.includes(action) ? 'kb-list-action--danger' : 'kb-list-action--secondary']" @click="handle(scope.row as TodoItem, action)">{{ actionName(action) }}</el-button>
-          <el-button v-if="scope.row.category === '共享申请' && scope.row.actions.some((action: string) => action === 'publish')" class="kb-list-action kb-list-action--secondary" size="small" @click="openScope(scope.row as TodoItem)">共享省份</el-button>
-          <el-button v-for="action in scope.row.actions.filter((action: string) => primaryActions.includes(action))" :key="action" class="kb-list-action kb-list-action--primary" size="small" @click="handle(scope.row as TodoItem, action)">{{ actionName(action) }}</el-button>
-        </div></template></el-table-column>
-      </el-table>
+      <div v-if="!todos.length" class="todo-empty">当前身份暂无待办</div>
+      <div v-for="todo in todos" :key="todo.id" class="todo-card" :class="{ 'todo-card--active': expandedTodoId === todo.id }">
+        <div class="td-head">
+          <span class="todo-kind" :class="`todo-kind--${todoTone(todo)}`">{{ todoKind(todo) }}</span>
+          <span class="todo-title">{{ todoTitle(todo) }}</span>
+          <span class="todo-status">{{ todoStatus(todo) }}</span>
+        </div>
+        <div class="td-body">
+          <div class="td-field"><span class="td-fk">事项内容</span><div class="td-fv">{{ todoContent(todo) || '—' }}</div></div>
+          <div class="td-field"><span class="td-fk">补充说明</span><div class="td-fv todo-meta">{{ todoMeta(todo) || '—' }}</div></div>
+          <div v-if="['地市提交', '共享申请'].includes(todoKind(todo)) && todo.checks?.length" class="td-checks"><span v-for="check in todo.checks" :key="check" :class="{ 'todo-check--warning': check.startsWith('!') }">{{ check.startsWith('✓') || check.startsWith('!') ? '' : '✓ ' }}{{ check }}</span></div>
+          <el-input v-if="todo.category === '被 @' && todo.actions.length" v-model="expertReply" type="textarea" :rows="3" placeholder="请填写回复内容" class="supplement-input" />
+          <el-input v-if="todo.category === '问答补充'" v-model="supplementDraft[todo.id]" type="textarea" :rows="3" :placeholder="todo.content ? '核对补充回答，可修改后确认入库' : '写出答复要点和依据'" class="supplement-input" />
+        </div>
+        <div class="td-acts todo-actions">
+          <el-button v-if="todo.actions.some((action: string) => action === 'submit-province')" class="kb-list-action kb-list-action--secondary" size="small" @click="holdCity">暂不提交</el-button>
+          <el-button v-for="action in secondaryActions(todo)" :key="action" size="small" class="kb-list-action" :class="rejectActions.includes(action) ? 'kb-list-action--danger' : 'kb-list-action--secondary'" @click="handle(todo, action)">{{ actionName(action) }}</el-button>
+          <el-button v-if="todo.category === '共享申请' && todo.actions.some((action: string) => action === 'publish')" class="kb-list-action kb-list-action--secondary" size="small" @click="openScope(todo)">共享省份</el-button>
+          <el-button v-for="action in todo.actions.filter((action: string) => primaryActions.includes(action))" :key="action" class="kb-list-action kb-list-action--primary" size="small" @click="handle(todo, action)">{{ actionName(action) }}</el-button>
+        </div>
+      </div>
     </div>
     <el-pagination class="todo-pagination" background :hide-on-single-page="false" :current-page="currentPage" :page-size="pageSize" :page-sizes="[10, 20, 50]" :total="total" layout="total, prev, pager, next, sizes, jumper" @current-change="loadPage" @size-change="changePageSize" />
     <el-dialog v-model="expertDialog" :title="expertPurpose === 'transfer' ? '选择转交专家' : '选择补充专家'" width="560px"><div class="expert-picker-body"><div><div class="expert-section-title">专家组（勾选后发送给全组专家）</div><div class="expert-groups"><button v-for="province in ['福建', '蒙东', '江苏', '通用库']" :key="province" type="button" :class="{ active: expertGroups.includes(province) }" @click="toggleExpertGroup(province)"><span class="expert-check">{{ expertGroups.includes(province) ? '✓' : '' }}</span>{{ province }}（{{ expertNames.filter(item => item.province === province).length }} 位）</button></div></div><div><div class="expert-section-title">搜索专家（指定某位专家）</div><el-input v-model="expertQuery" placeholder="搜索专家姓名或专长" clearable /></div><div><div class="expert-section-title">选择专家（可多选）</div><div class="expert-choices"><button v-for="expert in filteredExperts" :key="expert.name" type="button" :class="{ active: selectedExpertNames.includes(expert.name) }" @click="toggleExpert(expert.name)"><span class="expert-check">{{ selectedExpertNames.includes(expert.name) ? '✓' : '' }}</span><span><b>{{ expert.name }}</b><small>{{ expert.speciality }}</small><em>{{ expert.province }} · 近一年认证 {{ expert.count }} 条 · 命中率 {{ expert.hit }}</em></span></button><span v-if="!filteredExperts.length" class="kb-muted">没有匹配专家，可清空搜索</span></div></div><p class="expert-selected">{{ selectedExpertNames.length ? `已选 ${selectedExpertNames.length} 位：${selectedExpertNames.join('、')}` : '尚未选择专家' }}</p></div><template #footer><el-button @click="expertDialog = false">取消</el-button><el-button type="primary" :disabled="!selectedExpertNames.length" @click="confirmExpert">{{ expertPurpose === 'transfer' ? '确认转交' : '确认选择' }}</el-button></template></el-dialog>
@@ -295,36 +281,31 @@ watch(todos, items => items.forEach(item => { if (item.content && supplementDraf
 
 <style scoped>
 .todos-layout { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
-.todo-list-scroll { flex: 1 1 auto; min-height: 0; overflow: hidden; border: 1px solid #dce4ef; border-radius: 10px; }
+.todo-list-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; border: 1px solid #dce4ef; border-radius: 10px; padding: 12px; background: #f7f9fc; }
 .todo-pagination { flex: 0 0 auto; justify-content: flex-end; min-height: 46px; padding-top: 10px; }
 .todo-toolbar { margin-bottom: 2px; }
-.todo-description { margin: 0 0 18px; color: #56616f; font-size: 13px; line-height: 1.7; }
-.todo-table { width: 100%; }
-.todo-table :deep(.kb-table__header th) { background: #f7f9fc; color: #53627a; font-size: 13px; font-weight: 600; }
-.todo-table :deep(.kb-table__body td) { font-size: 13px; }
-.todo-table :deep(.kb-table__body tr.kb-table__row) { height: 66px; }
-.todo-table :deep(.kb-table__body tr) { cursor: pointer; }
-.todo-table :deep(.kb-table__body tr:hover > td) { background: #f8fbff; }
-.todo-table :deep(.kb-table__expanded-cell) { background: #fbfcff; }
+.todo-card { background: #fff; border: 1px solid #e3e7ed; border-radius: 12px; padding: 14px 16px; display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 10px 18px; margin-bottom: 12px; }
+.todo-card:last-child { margin-bottom: 0; }
+.todo-card--active { border-color: #1f4fc4; box-shadow: 0 0 0 2px rgba(31, 79, 196, .08); }
+.td-head { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; min-width: 0; }
+.td-body { background: #f7f9fc; border: 1px solid #eef2f7; border-radius: 8px; padding: 10px 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 20px; min-width: 0; }
+.td-field { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 13px; line-height: 1.7; }
+.td-fk { color: #8a94a3; font-size: 12px; }
+.td-fv { color: #3a4655; min-width: 0; overflow-wrap: anywhere; }
+.td-checks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 14px; color: #1b6b36; font-size: 12px; }
+.td-acts { display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+.td-acts :deep(.kb-button) { margin: 0; width: 100%; }
+.todo-empty { padding: 40px; text-align: center; color: #8a94a3; font-size: 13px; }
 .todo-kind { flex: none; padding: 2px 8px; border-radius: 6px; font-size: 13px; font-weight: 700; white-space: nowrap; }
 .todo-kind--blue { background: #e8eef9; color: #163b94; }
 .todo-kind--green { background: #e6f4f1; color: #0f5c44; }
 .todo-kind--orange { background: #fff4e5; color: #9a3412; }
 .todo-kind--indigo { background: #eaf0ff; color: #3b3f9e; }
 .todo-kind--purple { background: #f3eefb; color: #5b2e9c; }
-.todo-title { color: #17365d; font-size: 13px; font-weight: 600; }
-.todo-summary { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #3a4655; font-size: 13px; }
-.todo-detail { padding: 6px 16px 12px 32px; max-width: 900px; }
-.todo-detail-title { color: #17365d; font-size: 14px; font-weight: 700; }
-.todo-content { margin-top: 8px; color: #3a4655; font-size: 13px; line-height: 1.7; white-space: pre-line; }
-.todo-meta { margin-top: 4px; color: #56616f; font-size: 13px; line-height: 1.6; }
-.todo-detail-meta { margin-top: 8px; padding-top: 8px; border-top: 1px solid #e8edf5; color: #56616f; font-size: 12px; }
-.todo-checks { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; color: #1b6b36; font-size: 12px; }
+.todo-title { color: #17365d; font-size: 14px; font-weight: 600; min-width: 0; }
+.todo-status { margin-left: auto; color: #2455c8; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .todo-check--warning { color: #9a3412; }
-.todo-status { color: #2455c8; font-size: 13px; font-weight: 600; }
-.todo-actions { display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 6px; }
-.todo-actions :deep(.kb-button) { margin: 0; }
-.supplement-input { margin-top: 8px; }
+.supplement-input { grid-column: 1 / -1; }
 .expert-profile { margin-bottom: 12px; font-size: 13px; line-height: 1.7; }
 .expert-picker-body { display: flex; flex-direction: column; gap: 12px; max-height: 64vh; overflow-y: auto; }
 .expert-section-title { margin-bottom: 8px; color: #56616f; font-size: 13px; }

@@ -41,9 +41,9 @@ const requestedType = ref("研判后验报告")
 const ownLib = computed(() => getOwnRegion()?.provinceName || ({ fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" })[props.role])
 const parents = computed(() => [...(operations.value?.taxonomy["场景"] || []), ...(operations.value?.taxonomy["九大类因素"] || [])])
 const visibleExtensions = computed(() => extensions.value)
-const flow = computed(() => ["地市录入", "地市确认", "省级审核", "入省级库", "专家认证", "后验验证", "申请共享", "总部审核", "入通用库"].map((label, index) => ({
+const flow = computed(() => ["地市录入", "地市确认", "省级审核", "专家认证", "入省级库", "后验验证", "申请共享", "总部审核", "入通用库"].map((label, index) => ({
   label,
-  active: props.role === "qz" || props.role === "cf" ? index < 2 : props.role === "hq" ? index >= 7 : props.role === "ex" ? index === 4 : index >= 2 && index <= 6
+  active: props.role === "qz" || props.role === "cf" ? index < 2 : props.role === "hq" ? index >= 7 : props.role === "ex" ? index === 3 : index >= 2 && index <= 6
 })))
 
 function isOwnLibrary(library: LibrarySummary) {
@@ -218,14 +218,13 @@ watch(() => props.role, refresh, { immediate: true })
 
     <template v-if="operations && active === 'overview'">
       <h2 class="overview-title">{{ operations.home.title }}</h2>
-      <p class="overview-description">文档库存原文、知识单元存结构化知识、规则库负责计算；八步预测法、全景动态图、智能问答都从这里取，做完再写回。</p>
       <section class="kb-card overview-flow"><h3>知识怎么流转</h3><div class="flow-steps"><template v-for="(item, index) in flow" :key="item.label"><span :class="{ active: item.active }">{{ item.label }}</span><b v-if="index < flow.length - 1">→</b></template></div></section>
       <div class="overview-columns">
         <div class="overview-main">
           <div class="overview-layers">
-            <section class="kb-card asset-card"><h3><span>①</span>文档库</h3><strong class="asset-count">{{ operations.home.documentCount }} 份</strong><p>业务人员上传月报、专题、领导问答、常态分析；原样保存，检索时可引用出处。</p><el-button :disabled="role === 'ex'" @click="router.push('/knowledge-base/upload')">上传文档</el-button></section>
-            <section class="kb-card asset-card"><h3><span>②</span>知识单元</h3><strong class="asset-count">{{ operations.home.unitCount }} 条</strong><p>事实结论 · 因素机理 · 分析方法 · 问答对 · 研判案例；地市确认 → 省级审核 → 总部审核，逐级流转。</p><el-button @click="emit('openUnits')">查看知识单元</el-button></section>
-            <section class="kb-card asset-card"><h3><span>③</span>规则库</h3><strong class="asset-count">{{ operations.home.ruleCount }} 条规则</strong><p>因素机理、方法里能算的部分结构化成规则，按县 → 市 → 省 → 全网就近取值，供八步法和动态图研判调用。</p><el-button @click="loadRules()">查看规则</el-button></section>
+            <section class="kb-card asset-card"><h3><span>①</span>文档库</h3><strong class="asset-count">{{ operations.home.documentCount }} 份</strong><p>业务人员上传月报、专题、智能问答、常态分析；原样保存，检索时可引用出处。</p><el-button :disabled="role === 'ex'" @click="router.push('/knowledge-base/upload')">上传文档</el-button></section>
+            <section class="kb-card asset-card"><h3><span>②</span>知识单元</h3><strong class="asset-count">{{ operations.home.unitCount }} 条</strong><p>事实知识 · 方法知识 · 流程知识 · 推理知识 · 案例与经验 · 常见问答；地市确认 → 省级审核 → 总部审核，逐级流转。</p><el-button @click="emit('openUnits')">查看知识单元</el-button></section>
+            <section class="kb-card asset-card"><h3><span>③</span>规则库</h3><strong class="asset-count">{{ operations.home.ruleCount }} 条规则</strong><p>因素机理、方法里能算的部分结构化成规则，按 县→市→省→全网 就近取值，供八步法 1.2 和动态图研判调用。</p><el-button @click="loadRules()">查看规则</el-button></section>
           </div>
           <section class="kb-card library-card">
             <h3>库房</h3><p class="overview-description">同一平台，按单位隔离；调用时通用库与本省库叠加，本地优先。他省库目录可见，内容需授权。</p>
@@ -238,8 +237,6 @@ watch(() => props.role, refresh, { immediate: true })
     </template>
 
     <template v-if="operations && active === 'taxonomy'">
-      <h3 class="taxonomy-title">分类与标签</h3>
-      <p class="taxonomy-intro">一级体系由总部统一（文档类型决定抽取模板，九大类因素决定检索和统计口径，不能各省自改）；省、市可以在统一体系下自定义二级标签，本省立即可用。用得多的标签可申请纳入统一体系，全网共用。</p>
       <div class="taxonomy-columns">
         <section class="kb-card taxonomy-section">
           <h3>总部统一 <small>{{ role === 'hq' ? '总部可维护' : '各省只读' }}</small></h3>
@@ -247,7 +244,10 @@ watch(() => props.role, refresh, { immediate: true })
           <div v-if="role === 'hq'" class="taxonomy-editor"><strong>总部维护 <small>点上面任一项可改名、合并；或在下面新增</small></strong><div class="kb-actions"><span>新增到</span><el-button v-for="group in groupNames" :key="group" size="small" :type="selectedGroup === group ? 'primary' : 'default'" @click="selectedGroup = group">{{ group }}</el-button></div><div class="kb-actions"><el-input v-model="newName" placeholder="名称" style="width: 180px" /><el-input v-model="newDescription" placeholder="说明（口径、包含什么）" style="flex: 1" /></div><div v-if="selectedGroup === '文档类型'" class="kb-actions"><span>抽取模板：抽成</span><el-checkbox-group v-model="templates"><el-checkbox v-for="kind in knowledgeTypes" :key="kind" :value="kind">{{ kind }}</el-checkbox></el-checkbox-group></div><div class="kb-actions"><el-button type="primary" size="small" @click="addUnified">发布到统一体系</el-button><small>发布即生成新版本；新增九大类因素会触发存量知识自动重打标 + 抽查</small></div></div>
           <div v-if="selectedItem && role === 'hq'" class="taxonomy-editor"><div><b>{{ selectedItem.name }}</b><small> · {{ selectedItem.group }}</small></div><div v-if="selectedItem.group === '文档类型'" class="kb-muted">抽取模板由该类型对应的配置决定</div><div class="kb-actions"><span>改名为</span><el-input v-model="renameTo" style="width: 150px" /><el-button size="small" @click="changeUnified('rename-unified')">改名</el-button><span>合并到</span><el-select v-model="mergeTo" placeholder="选择" style="width: 150px"><el-option v-for="item in operations.taxonomy[selectedItem.group].filter(item => item !== selectedItem?.name)" :key="item" :label="item" :value="item" /></el-select><el-button size="small" @click="changeUnified('merge-unified')">合并并停用</el-button><el-button size="small" @click="selectedItem = undefined">关闭</el-button></div></div>
           <div class="taxonomy-versions"><b>版本记录</b><div v-for="version in taxonomyVersions" :key="version">{{ version }}</div><el-pagination v-if="listTotals.taxonomyVersions > 10" :current-page="listPages.taxonomyVersions" :page-size="10" :total="listTotals.taxonomyVersions" layout="total, prev, pager, next" @current-change="page => changePage('taxonomyVersions', page)" /></div>
-          <div v-if="role === 'fj' || role === 'md'" class="taxonomy-editor kb-actions"><span>现有文档类型不合适？</span><el-input v-model="requestedType" style="width: 170px" /><el-button size="small" @click="requestType">申请新增文档类型</el-button><small>总部配好抽取模板后全网生效</small></div>
+          <div v-if="role === 'fj' || role === 'md'" class="type-request-box">
+            <div class="type-request-row"><strong>现有文档类型不合适？</strong><el-input v-model="requestedType" style="width: 170px" /><el-button size="small" @click="requestType">申请新增文档类型</el-button></div>
+            <small>总部配好抽取模板后全网生效</small>
+          </div>
         </section>
         <section class="kb-card taxonomy-section extension-section">
           <h3>各单位扩展标签</h3>
@@ -261,7 +261,7 @@ watch(() => props.role, refresh, { immediate: true })
             <el-table-column prop="parent" label="挂在" min-width="100" />
             <el-table-column prop="unit" label="单位" width="80" />
             <el-table-column prop="n" label="使用" width="65" />
-            <el-table-column label="状态" min-width="140"><template #default="{ row }">{{ row.st === '已合并' && row.mergedInto ? `已合并至「${row.mergedInto}」` : row.st }}</template></el-table-column>
+            <el-table-column label="状态" min-width="140"><template #default="{ row }"><span class="ext-status" :class="row.st === '本省可用' ? 'ext-status--ok' : row.st === '待省确认' ? 'ext-status--warn' : ''">{{ row.st === '已合并' && row.mergedInto ? `已合并至「${row.mergedInto}」` : row.st }}</span></template></el-table-column>
             <el-table-column label="操作" min-width="150"><template #default="scope">
               <el-button v-if="(role === 'fj' || role === 'md') && scope.row.prov === ownLib && scope.row.st === '本省可用'" size="small" :disabled="taxonomyBusy" @click="runTaxonomy({ action: 'request-unified', name: scope.row.t, province: scope.row.prov })">申请纳入统一</el-button>
               <el-button v-else-if="(role === 'fj' || role === 'md') && scope.row.prov === ownLib && scope.row.st === '待省确认'" size="small" :disabled="taxonomyBusy" @click="runTaxonomy({ action: 'confirm-extension', name: scope.row.t, province: scope.row.prov })">确认为本省标签</el-button>
@@ -469,8 +469,6 @@ watch(() => props.role, refresh, { immediate: true })
 .operations-columns h3 { margin: 0 0 10px; font-size: 16px; }
 .operations-columns .task-row { padding: 9px 0; border-bottom: 1px solid #edf0f4; font-size: 13px; }
 .task-result { color: #1b6b36; font-size: 12px; }
-.taxonomy-title { margin: 0 0 6px; font-size: 17px; }
-.taxonomy-intro { margin: 0 0 14px; color: #56616f; font-size: 13px; line-height: 1.7; }
 .taxonomy-columns { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 .taxonomy-columns > section:first-child { flex: 1 1 420px; }
 .taxonomy-columns > section:last-child { flex: 1 1 380px; }
@@ -478,13 +476,20 @@ watch(() => props.role, refresh, { immediate: true })
 .taxonomy-section h3 { margin: 0; font-size: 16px; }
 .taxonomy-section small { color: #56616f; font-size: 12px; font-weight: 400; }
 .taxonomy-group strong { display: block; margin-bottom: 6px; font-size: 13px; }
-.taxonomy-tag { padding: 3px 10px; border: 0; border-radius: 12px; background: #14325e; color: #fff; font-size: 12px; }
+.taxonomy-tag { padding: 3px 10px; border: 0; border-radius: 12px; background: #0f5138; color: #fff; font-size: 12px; }
 .taxonomy-tag.selectable { cursor: pointer; }
 .taxonomy-tag.selected { outline: 2px solid #f0a040; }
 .taxonomy-editor { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid #a9bce6; border-radius: 10px; background: #fafcff; font-size: 13px; }
 .taxonomy-editor :deep(.kb-button + .kb-button) { margin-left: 0; }
 .taxonomy-versions { padding-top: 8px; border-top: 1px dashed #e3e7ed; color: #56616f; font-size: 12px; line-height: 1.8; }
 .taxonomy-versions b { color: #17212e; }
+.type-request-box { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid #e3e7ed; border-radius: 10px; background: #f7f9fc; font-size: 13px; }
+.type-request-row { display: flex; align-items: center; gap: 12px; }
+.type-request-row strong { color: #17212e; font-size: 14px; white-space: nowrap; }
+.type-request-box small { color: #8a94a3; font-size: 12px; }
+.ext-status { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; background: #eef2f7; color: #56616f; }
+.ext-status--ok { background: #e7f6ec; color: #1b6b36; }
+.ext-status--warn { background: #fff4e5; color: #9a3412; }
 
 @media (max-width: 1200px) {
   .overview-columns {

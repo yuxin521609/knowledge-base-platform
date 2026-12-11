@@ -42,9 +42,9 @@ afterEach(() => {
 })
 
 it.each([
-  ["fj", "福建省公司 · 我的库房", ["省级审核", "入省级库", "专家认证", "后验验证", "申请共享"], "维护"],
+  ["fj", "福建省公司 · 我的库房", ["省级审核", "专家认证", "入省级库", "后验验证", "申请共享"], "维护"],
   ["qz", "泉州市公司 · 福建省级库房（地市）", ["地市录入", "地市确认"], "本市上传 · 全省可读"],
-  ["md", "蒙东省公司 · 我的库房", ["省级审核", "入省级库", "专家认证", "后验验证", "申请共享"], "维护"],
+  ["md", "蒙东省公司 · 我的库房", ["省级审核", "专家认证", "入省级库", "后验验证", "申请共享"], "维护"],
   ["cf", "赤峰市公司 · 蒙东省级库房（地市）", ["地市录入", "地市确认"], "本市上传 · 全省可读"],
   ["hq", "总部 · 知识运营视角", ["总部审核", "入通用库"], "运营查看"],
   ["ex", "柔性专家 · 王教授", ["专家认证"], "认证范围内可见"]
@@ -185,7 +185,7 @@ it("扩展标签贯通省级确认、申请统一与总部审核，同名跨省�
   const todos = mount(TodosTab, { props: { role: "hq" } })
   wrapper = todos
   await flushPromises()
-  const pending = todos.findAll("tbody tr").find(item => item.text().includes(`泉州申请将「${name}」`))!
+  const pending = todos.findAll(".todo-card").find(item => item.text().includes(`泉州申请将「${name}」`))!
   await pending.findAll("button").find(button => button.text() === "纳入统一")!.trigger("click")
   await flushPromises()
   expect(send).toHaveBeenCalledWith({ role: "hq", action: "include-unified", name, province: "福建" })
