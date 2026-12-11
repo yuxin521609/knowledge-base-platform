@@ -148,7 +148,7 @@ async function syncPublished() {
     syncResult.value = count ? `✓ 已同步 ${count} 份新发布成果，标“待抽取”；可逐份点“按模板抽取”` : "当前没有待同步成果"
     if (mockDocuments) sessionStorage.setItem(syncStorageKey, syncResult.value)
     filters.source = "all"
-    await refresh()
+    await Promise.all([refresh(), loadStatistics()])
     emit("changed")
   } catch (error) { ElMessage.error((error as Error).message) } finally { syncing.value = false }
 }

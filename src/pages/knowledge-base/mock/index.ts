@@ -398,7 +398,10 @@ export function runKnowledgeActionApi(input: { id: string, role: RoleCode, actio
 export function getDocumentStatisticsApi(role: RoleCode) {
   const own = roleInfo[role]
   const docs = db().documents.filter(doc => role === "hq" || (role !== "ex" && doc.lib === own.lib))
-  const units = db().units.filter(unit => visible(unit, role) && !locked(unit, role) && docs.some(doc => unit.src.includes(doc.name)))
+  const units = db().units.filter(unit => visible(unit, role) && !locked(unit, role) && docs.some(doc => {
+    const stem = doc.name.replace(/\.[^.]+$/, "")
+    return unit.src.includes(doc.name) || unit.src.includes(stem)
+  }))
   return result({ documents: docs.filter(doc => doc.source === "经验成果库").length, extracted: docs.reduce((sum, doc) => sum + doc.extractedCount, 0), citations: units.reduce((sum, unit) => sum + unit.cites, 0), byType: [...new Set(units.map(unit => unit.type))].map(type => ({ type, count: units.filter(unit => unit.type === type).length })) })
 }
 
