@@ -25,8 +25,9 @@ beforeAll(() => {
   sessionStorage.removeItem("knowledge-base-mock-sync-result")
 })
 
-it("Mock 模式保留五个 Tab，运营可用，问答显示暂未开发", async () => {
+it("Mock 模式保留五个 Tab，运营和问答可用", async () => {
   const { default: KnowledgeBase } = await import("../src/pages/knowledge-base/index.vue")
+  const { default: QaTab } = await import("../src/pages/knowledge-base/components/QaTab.vue")
   const router = testRouter()
   await router.push("/knowledge-base")
   const wrapper = mount(KnowledgeBase, { global: { plugins: [router] } })
@@ -35,7 +36,7 @@ it("Mock 模式保留五个 Tab，运营可用，问答显示暂未开发", asyn
   expect(wrapper.findAll(".tab-placeholder")).toHaveLength(0)
   await router.push("/knowledge-base?tab=qa")
   await flushPromises()
-  expect(wrapper.findAll(".tab-placeholder")).toHaveLength(1)
+  expect(wrapper.findComponent(QaTab).exists()).toBe(true)
   await router.push("/knowledge-base?tab=operations")
   await flushPromises()
   expect(wrapper.findAll(".tab-placeholder")).toHaveLength(1)

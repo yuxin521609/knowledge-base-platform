@@ -53,7 +53,8 @@ const stepIndex = computed(() => !answer.value ? -1 : answer.value.kind === "sim
 const followMode = computed(() => answer.value?.kind === "similar" && answer.value.matchedUnit?.id === "Q2")
 
 function shuffleSamples() {
-  visibleSamples.value = [...samples.value].sort(() => Math.random() - 0.5).slice(0, 4)
+  // 热点问题对所有账号都展示接口返回的完整列表，“换一换”只调整顺序。
+  visibleSamples.value = [...samples.value].sort(() => Math.random() - 0.5).slice(0, 20)
 }
 
 getSampleQuestions().then(({ data }) => {
