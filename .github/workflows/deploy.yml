@@ -29,6 +29,13 @@ jobs:
           pnpm build
           pnpm build:micro
 
+      # 把服务器主机密钥预写入 known_hosts，解决首次 SSH 连接的主机验证问题
+      - name: Trust server host key
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -t ed25519,rsa 120.46.206.202 >> ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
       # 上传独立站点产物 (dist/)
       - uses: appleboy/scp-action@v0.1.7
         with:
@@ -36,7 +43,6 @@ jobs:
           port: 22
           username: root
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          strict_host_key_checking: false
           source: "dist/*"
           target: /var/www/knowledge-base-platform
           strip_components: 1
@@ -49,7 +55,6 @@ jobs:
           port: 22
           username: root
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          strict_host_key_checking: false
           source: "dist-micro/*"
           target: /var/www/knowledge-base-platform/micro
           strip_components: 1
@@ -62,7 +67,6 @@ jobs:
           port: 22
           username: root
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          strict_host_key_checking: false
           script: |
             mkdir -p /var/www/knowledge-base-platform/micro
             nginx -t && nginx -s reload
