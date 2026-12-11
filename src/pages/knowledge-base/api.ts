@@ -1,5 +1,5 @@
 import type { AxiosRequestConfig } from "axios"
-import type { CreateUnitInput, DocumentFilters, DocumentStatistics, DocumentView, Factor, KnowledgeDocument, KnowledgeType, LibrarySummary, OperationsData, Page, QaActionInput, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitActionInput, UnitFilterOptions, UnitFilters, UnitPage, UnitTypeCode, UnitView, UploadDocumentInput } from "./types"
+import type { CreateUnitInput, DocumentFilters, DocumentStatistics, DocumentView, Factor, KnowledgeDocument, KnowledgeType, LibrarySummary, OperationsData, Page, PermissionData, PermissionUser, QaActionInput, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitActionInput, UnitFilterOptions, UnitFilters, UnitPage, UnitTypeCode, UnitView, UploadDocumentInput } from "./types"
 import { request } from "@/http/axios"
 import { unitFilterOptions } from "./constants"
 import * as mock from "./mock"
@@ -234,6 +234,22 @@ export function getOperationList<K extends OperationList>(list: K, role: RoleCod
 
 export const runOperationTask = (id: string, role: RoleCode) => call<string>(
   { url: `knowledge/operations/tasks/${encodeURIComponent(id)}/run`, method: "post" }, () => mock.runOperationTaskApi(id, role)
+)
+
+export const getPermissions = () => call<PermissionData>(
+  { url: "knowledge/permissions", method: "get" }, () => mock.getPermissionsApi()
+)
+
+export const togglePermission = (role: RoleCode, roleId: string, group: "funcs" | "libs" | "orgs" | "flows", label: string) => call<PermissionData>(
+  { url: "knowledge/permissions/toggle", method: "post", data: { roleId, group, label } }, () => mock.togglePermissionApi(role, roleId, group, label)
+)
+
+export const savePermissionUser = (role: RoleCode, user: PermissionUser & { reason?: string }) => call<PermissionData>(
+  { url: "knowledge/permissions/users/save", method: "post", data: user }, () => mock.savePermissionUserApi(role, user)
+)
+
+export const revokePermissionUser = (role: RoleCode, id: string) => call<PermissionData>(
+  { url: "knowledge/permissions/users/revoke", method: "post", data: { id } }, () => mock.revokePermissionUserApi(role, id)
 )
 
 export const getFactors = (page = 1) => call<Page<Factor>>(

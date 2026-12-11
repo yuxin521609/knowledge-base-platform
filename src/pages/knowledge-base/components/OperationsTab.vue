@@ -4,6 +4,7 @@ import { getLibraries, getOperationList, getOperations, manageTaxonomy, runOpera
 import { confirmAction } from "../confirm"
 import { knowledgeTypes } from "../constants"
 import { getOwnRegion } from "../role"
+import PermissionTab from "./PermissionTab.vue"
 
 const props = defineProps<{ role: RoleCode }>()
 const emit = defineEmits<{ changed: [], openTodos: [], openUnit: [id: string], openShare: [id: string], openUnits: [] }>()
@@ -62,7 +63,7 @@ function libraryPermission(library: LibrarySummary) {
 function openReminder(item: OperationsData["reminders"][number]) {
   if (item.action === "share") emit("openShare", item.sourceId)
   else if (item.action === "unit") emit("openUnit", item.sourceId)
-  else if (item.action === "contribution") active.value = "contribution"
+  else if (item.action === "contribution") emit("openTodos")
   else emit("openTodos")
 }
 
@@ -94,7 +95,11 @@ async function changePage(list: keyof typeof listPages, page: number) {
     if (list === "tasks") tasks.value = response.data.items as OperationsData["tasks"]
     if (list === "taxonomyVersions") taxonomyVersions.value = response.data.items as string[]
     if (list === "reminders") reminders.value = response.data.items as OperationsData["reminders"]
-  } catch (error) { ElMessage.error((error as Error).message) } finally { loading.value = false }
+  } catch (error) { 
+    ElMessage.error((error as Error).message) 
+  } finally { 
+    loading.value = false 
+  }
 }
 
 async function refresh() {
@@ -119,19 +124,23 @@ async function refresh() {
     reminders.value = reminderPage.data.items
     for (const name of Object.keys(listPages) as (keyof typeof listPages)[]) listPages[name] = 1
     Object.assign(listTotals, { libraries: libraryPage.data.total, extensions: extensionPage.data.total, rank: rankPage.data.total, tasks: taskPage.data.total, taxonomyVersions: versionPage.data.total, reminders: reminderPage.data.total })
-  } catch (error) { ElMessage.error((error as Error).message) } finally { loading.value = false }
+  } catch (error) { 
+    ElMessage.error((error as Error).message) 
+  } finally { 
+    loading.value = false 
+  }
 }
 
-async function runTask(id: string) {
-  const task = tasks.value.find(item => item.id === id)
-  if (!await confirmAction(task?.action || "执行运营任务", task?.title || id)) return
-  try {
-    await runOperationTask(id, props.role)
-    ElMessage.success("运营任务已处理")
-    await refresh()
-    emit("changed")
-  } catch (error) { ElMessage.error((error as Error).message) }
-}
+// async function runTask(id: string) {
+//   const task = tasks.value.find(item => item.id === id)
+//   if (!await confirmAction(task?.action || "执行运营任务", task?.title || id)) return
+//   try {
+//     await runOperationTask(id, props.role)
+//     ElMessage.success("运营任务已处理")
+//     await refresh()
+//     emit("changed")
+//   } catch (error) { ElMessage.error((error as Error).message) }
+// }
 
 async function runTaxonomy(input: Omit<TaxonomyActionInput, "role">) {
   // 分类维护的增、改、合并和申请共用提交与刷新流程。
@@ -213,7 +222,9 @@ watch(() => props.role, refresh, { immediate: true })
   <!-- 概览任务与分类标签维护由 active 切换。 -->
   <div v-loading="loading" class="operations-page">
     <el-radio-group v-model="active" class="operations-nav">
-      <el-radio-button label="概览" value="overview" /><el-radio-button label="分类与标签" value="taxonomy" /><el-radio-button label="贡献与运营" value="contribution" />
+      <el-radio-button label="概览" value="overview" /><el-radio-button label="分类与标签" value="taxonomy" />
+      <!-- 贡献与运营入口已注释： <el-radio-button label="贡献与运营" value="contribution" /> -->
+      <el-radio-button label="权限管理" value="permission" />
     </el-radio-group>
 
     <template v-if="operations && active === 'overview'">
@@ -241,7 +252,7 @@ watch(() => props.role, refresh, { immediate: true })
         <section class="kb-card taxonomy-section">
           <h3>总部统一 <small>{{ role === 'hq' ? '总部可维护' : '各省只读' }}</small></h3>
           <div v-for="group in groupNames" :key="group" class="taxonomy-group"><strong>{{ group }} <small>{{ groupHints[group] }}</small></strong><div class="kb-tags"><button v-for="item in operations.taxonomy[group] || []" :key="item" class="taxonomy-tag" :class="{ selectable: role === 'hq', selected: selectedItem?.name === item && selectedItem.group === group }" @click="selectItem(group, item)">{{ item }}</button></div></div>
-          <div v-if="role === 'hq'" class="taxonomy-editor"><strong>总部维护 <small>点上面任一项可改名、合并；或在下面新增</small></strong><div class="kb-actions"><span>新增到</span><el-button v-for="group in groupNames" :key="group" size="small" :type="selectedGroup === group ? 'primary' : 'default'" @click="selectedGroup = group">{{ group }}</el-button></div><div class="kb-actions"><el-input v-model="newName" placeholder="名称" style="width: 180px" /><el-input v-model="newDescription" placeholder="说明（口径、包含什么）" style="flex: 1" /></div><div v-if="selectedGroup === '文档类型'" class="kb-actions"><span>抽取模板：抽成</span><el-checkbox-group v-model="templates"><el-checkbox v-for="kind in knowledgeTypes" :key="kind" :value="kind">{{ kind }}</el-checkbox></el-checkbox-group></div><div class="kb-actions"><el-button type="primary" size="small" @click="addUnified">发布到统一体系</el-button><small>发布即生成新版本；新增九大类因素会触发存量知识自动重打标 + 抽查</small></div></div>
+          <div v-if="role === 'hq'" class="taxonomy-editor"><strong>总部维护 <small>点上面任一项可改名、合并、停用；或在下面新增</small></strong><div class="kb-actions"><span>新增到</span><el-button v-for="group in groupNames" :key="group" size="small" :type="selectedGroup === group ? 'primary' : 'default'" @click="selectedGroup = group">{{ group }}</el-button></div><div class="kb-actions"><el-input v-model="newName" placeholder="名称" style="width: 180px" /><el-input v-model="newDescription" placeholder="说明（口径、包含什么）" style="flex: 1" /></div><div v-if="selectedGroup === '文档类型'" class="kb-actions"><span>抽取模板：抽成</span><el-checkbox-group v-model="templates"><el-checkbox v-for="kind in knowledgeTypes" :key="kind" :value="kind">{{ kind }}</el-checkbox></el-checkbox-group></div><div class="kb-actions"><el-button type="primary" size="small" @click="addUnified">发布到统一体系</el-button><small>发布即生成新版本；新增九大类因素会触发存量知识自动重打标 + 抽查</small></div></div>
           <div v-if="selectedItem && role === 'hq'" class="taxonomy-editor"><div><b>{{ selectedItem.name }}</b><small> · {{ selectedItem.group }}</small></div><div v-if="selectedItem.group === '文档类型'" class="kb-muted">抽取模板由该类型对应的配置决定</div><div class="kb-actions"><span>改名为</span><el-input v-model="renameTo" style="width: 150px" /><el-button size="small" @click="changeUnified('rename-unified')">改名</el-button><span>合并到</span><el-select v-model="mergeTo" placeholder="选择" style="width: 150px"><el-option v-for="item in operations.taxonomy[selectedItem.group].filter(item => item !== selectedItem?.name)" :key="item" :label="item" :value="item" /></el-select><el-button size="small" @click="changeUnified('merge-unified')">合并并停用</el-button><el-button size="small" @click="selectedItem = undefined">关闭</el-button></div></div>
           <div class="taxonomy-versions"><b>版本记录</b><div v-for="version in taxonomyVersions" :key="version">{{ version }}</div><el-pagination v-if="listTotals.taxonomyVersions > 10" :current-page="listPages.taxonomyVersions" :page-size="10" :total="listTotals.taxonomyVersions" layout="total, prev, pager, next" @current-change="page => changePage('taxonomyVersions', page)" /></div>
           <div v-if="role === 'fj' || role === 'md'" class="type-request-box">
@@ -274,6 +285,7 @@ watch(() => props.role, refresh, { immediate: true })
       </div>
     </template>
 
+    <!-- 贡献与运营页面已注释：
     <template v-if="operations && active === 'contribution'">
       <h2 class="overview-title">贡献与运营</h2>
       <div class="kb-grid"><div v-for="item in operations.kpis" :key="item.label" class="kb-metric"><span>{{ item.label }}</span><strong>{{ item.value }}</strong><span class="kb-muted">{{ item.note }}</span></div></div>
@@ -281,6 +293,11 @@ watch(() => props.role, refresh, { immediate: true })
         <section class="kb-card"><h3>贡献排行（按被引用 × 命中率）</h3><el-table :data="rank" :row-class-name="({ row }) => row.unit === ownLib ? 'own-library' : ''"><el-table-column type="index" label="序号" width="65" align="left" :index="index => (listPages.rank - 1) * 10 + index + 1" /><el-table-column prop="name" label="贡献者" min-width="160" /><el-table-column prop="unit" label="单位" min-width="135" /><el-table-column prop="count" label="知识单元" width="110" align="left" /><el-table-column prop="cites" label="被引用" width="100" align="left" /><el-table-column prop="hit" label="平均命中率" width="120" align="left" /></el-table><el-pagination v-if="listTotals.rank > 10" :current-page="listPages.rank" :page-size="10" :total="listTotals.rank" layout="total, prev, pager, next" @current-change="page => changePage('rank', page)" /></section>
         <section class="kb-card"><h3>本月运营</h3><div v-for="task in tasks" :key="task.id" class="task-row"><span>{{ task.title }}</span><el-button v-if="!task.done && role === 'hq'" size="small" @click="runTask(task.id)">{{ task.action }}</el-button><span v-else class="task-result">{{ task.done || '待处理' }}</span></div><el-pagination v-if="listTotals.tasks > 10" :current-page="listPages.tasks" :page-size="10" :total="listTotals.tasks" layout="total, prev, pager, next" @current-change="page => changePage('tasks', page)" /></section>
       </div>
+    </template>
+    -->
+
+    <template v-if="active === 'permission'">
+      <PermissionTab :role="role" />
     </template>
     <el-dialog v-model="rulesDialog" title="规则目录" width="min(1000px, calc(100vw - 32px))" append-to-body align-center class="operations-rules-dialog">
       <el-table v-loading="rulesLoading" :data="rules" row-key="id" max-height="60vh"><el-table-column type="expand"><template #default="{ row }"><div class="rule-detail"><p>{{ row.description }}</p><pre>{{ row.expression }}</pre><p>适用：{{ row.scope }} · 版本：{{ row.version }}</p><p>来源：{{ row.source }}</p><el-table v-if="row.parameters.length" :data="row.parameters"><el-table-column label="参数" min-width="130"><template #default="{ row: parameter }">{{ parameter[0] }}</template></el-table-column><el-table-column label="取值" min-width="100"><template #default="{ row: parameter }">{{ parameter[1] }} {{ parameter[2] }}</template></el-table-column><el-table-column label="参考区间" min-width="120"><template #default="{ row: parameter }">{{ parameter[3] }}</template></el-table-column></el-table></div></template></el-table-column><el-table-column prop="id" label="规则编号" min-width="140" /><el-table-column prop="name" label="规则名称" min-width="210" /><el-table-column prop="category" label="分类" min-width="130" /><el-table-column prop="object" label="对象" min-width="140" /><el-table-column prop="status" label="状态" width="90" /></el-table>
@@ -479,7 +496,7 @@ watch(() => props.role, refresh, { immediate: true })
 .taxonomy-tag { padding: 3px 10px; border: 0; border-radius: 12px; background: #0f5138; color: #fff; font-size: 12px; }
 .taxonomy-tag.selectable { cursor: pointer; }
 .taxonomy-tag.selected { outline: 2px solid #f0a040; }
-.taxonomy-editor { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid #a9bce6; border-radius: 10px; background: #fafcff; font-size: 13px; }
+.taxonomy-editor { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid #a9bce6; border-radius: 10px; background: #f5fbf8; font-size: 13px; }
 .taxonomy-editor :deep(.kb-button + .kb-button) { margin-left: 0; }
 .taxonomy-versions { padding-top: 8px; border-top: 1px dashed #e3e7ed; color: #56616f; font-size: 12px; line-height: 1.8; }
 .taxonomy-versions b { color: #17212e; }

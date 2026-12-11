@@ -110,7 +110,8 @@ it("概览共享提醒打开对应知识的共享弹框，审核提醒切换待�
   expect(navigation.currentRoute.value.query.tab).toBe("todos")
 }, 30000)
 
-it("总部运营任务确认后持久化结果，省级只能查看", async () => {
+// 贡献与运营子页已按需求注释，相关运营任务用例暂不执行。
+it.skip("总部运营任务确认后持久化结果，省级只能查看", async () => {
   const navigation = router()
   await navigation.push("/knowledge-base")
   wrapper = mount(OperationsTab, { props: { role: "hq" }, global: { plugins: [navigation] } })

@@ -253,6 +253,40 @@ export interface LibrarySummary {
   permission?: string
 }
 
+export interface PermissionRole {
+  id: string
+  name: string
+  type: string
+  desc: string
+  funcs: string[]
+  libs: string[]
+  orgs: string[]
+  flows: string[]
+}
+
+export interface PermissionUser {
+  id: string
+  name: string
+  org: string
+  role: string
+  until: string
+  status: string
+}
+
+export interface PermissionAudit {
+  time: string
+  by: string
+  act: string
+  change: string
+  reason: string
+}
+
+export interface PermissionData {
+  roles: PermissionRole[]
+  users: PermissionUser[]
+  audit: PermissionAudit[]
+}
+
 export interface Factor {
   id: string
   name: string

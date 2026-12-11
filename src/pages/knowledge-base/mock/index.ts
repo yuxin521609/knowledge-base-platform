@@ -1,4 +1,4 @@
-import type { Candidate, DocumentFilters, DocumentView, Factor, KnowledgeDocument, KnowledgeType, KnowledgeUnit, LibrarySummary, OperationsData, QaAnswer, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitAction, UnitFilters, UnitView, UploadDocumentInput } from "../types"
+import type { Candidate, DocumentFilters, DocumentView, Factor, KnowledgeDocument, KnowledgeType, KnowledgeUnit, LibrarySummary, OperationsData, PermissionData, PermissionUser, QaAnswer, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitAction, UnitFilters, UnitView, UploadDocumentInput } from "../types"
 import { flowStatus } from "../flow"
 import { knowledgeSource, knowledgeStatus } from "../presentation"
 import rules from "./rules.json"
@@ -32,7 +32,41 @@ interface MockState {
   typeTemplates: Record<string, KnowledgeType[]>
   taxonomyVersions: string[]
   typeRequests: { name: string, unit: string, status: string }[]
+  permissions: PermissionData
   syncDone: boolean
+}
+
+const PERMISSION_ITEMS = {
+  funcs: ["智能问答", "知识", "文档库", "待办", "运营", "规则库", "分析工具箱", "分类与标签", "权限管理", "全平台查看"],
+  libs: ["通用库·上传", "通用库·维护", "通用库·只读", "省知识库·上传", "省知识库·维护", "省知识库·只读"],
+  orgs: ["总部", "省公司", "地市公司", "专家组"],
+  flows: ["地市录入", "地市确认", "省级审核", "专家认证", "入省级库", "后验验证", "申请共享", "总部审核", "入通用库"]
+}
+
+const PERMISSION_ROLE_LABELS: Record<string, string> = { hq_admin: "国网总部·知识运营组", hq_ops: "国网总部·知识运营组", prov: "省公司·分析专责", city: "地市公司·分析专责", expert: "柔性专家" }
+
+const PERMISSION_SCOPES: Record<string, string> = { hq_ops: "通用库维护 · 省知识库只读", hq_admin: "全平台维护", prov: "省知识库维护", city: "省知识库上传", expert: "通用库只读 · 省知识库只读" }
+
+function initialPermissions(): PermissionData {
+  return {
+    roles: [
+      { id: "hq_admin", name: "总部超级管理员", type: "内置", desc: "只负责权限管理，不参与业务流转；不可删除、不可停用", funcs: ["智能问答", "知识", "文档库", "待办", "运营", "权限管理"], libs: ["通用库·只读", "省知识库·只读"], orgs: ["总部"], flows: [] },
+      { id: "hq_ops", name: "总部知识运营", type: "内置", desc: "维护通用库与统一分类，审核全网共享申请", funcs: ["智能问答", "知识", "文档库", "待办", "运营", "分类与标签", "权限管理"], libs: ["通用库·上传", "通用库·维护", "通用库·只读", "省知识库·只读"], orgs: ["总部"], flows: ["后验验证", "总部审核", "入通用库"] },
+      { id: "prov", name: "省公司分析专责", type: "内置", desc: "维护本省库、审核地市提交、处理授权与共享申请", funcs: ["智能问答", "知识", "文档库", "待办", "运营"], libs: ["通用库·只读", "省知识库·上传", "省知识库·维护", "省知识库·只读"], orgs: ["省公司", "地市公司"], flows: ["省级审核", "入省级库", "申请共享"] },
+      { id: "city", name: "地市公司分析专责", type: "内置", desc: "上传并确认本市知识，提交省级审核", funcs: ["智能问答", "知识", "文档库", "待办", "运营"], libs: ["通用库·只读", "省知识库·上传", "省知识库·只读"], orgs: ["地市公司"], flows: ["地市录入", "地市确认"] },
+      { id: "expert", name: "柔性专家", type: "内置", desc: "认证知识、提修改意见、被 @ 后给出因素区间", funcs: ["智能问答", "待办"], libs: ["通用库·只读", "省知识库·只读"], orgs: ["专家组"], flows: ["专家认证"] }
+    ],
+    users: [
+      { id: "u1", name: "张明", org: "国网总部 · 知识运营组", role: "hq_ops", until: "长期", status: "生效" },
+      { id: "u2", name: "李静", org: "福建省公司 · 分析专责", role: "prov", until: "2026-12-31", status: "生效" },
+      { id: "u3", name: "王强", org: "泉州市公司 · 分析专责", role: "city", until: "2026-12-31", status: "生效" },
+      { id: "u4", name: "王教授", org: "柔性专家 · 纺织、外贸", role: "expert", until: "长期", status: "生效" }
+    ],
+    audit: [
+      { time: "2026-11-28 14:20", by: "总部 需求分析组", act: "分配角色", change: "李静 → 省公司·分析专责 · 省知识库维护", reason: "岗位调整" },
+      { time: "2026-11-25 09:36", by: "总部 需求分析组", act: "修改角色模板", change: "柔性专家 · 新增“专家认证”流程权限", reason: "八步法会商需要" }
+    ]
+  }
 }
 
 function initialState(): MockState {
@@ -53,6 +87,7 @@ function initialState(): MockState {
     typeTemplates: { "常规报告": ["研判案例", "事实结论"], "专题报告": ["分析方法", "因素机理"], "领导问答": ["问答对"], "常态分析": ["因素机理"] },
     taxonomyVersions: ["v2.4 · 2026-11-08 · 统一分类与抽取模板更新"],
     typeRequests: [],
+    permissions: initialPermissions(),
     syncDone: false
   }
 }
@@ -74,6 +109,7 @@ function db() {
     state.typeTemplates ||= { "常规报告": ["研判案例", "事实结论"], "专题报告": ["分析方法", "因素机理"], "领导问答": ["问答对"], "常态分析": ["因素机理"] }
     state.taxonomyVersions ||= ["v2.4 · 2026-11-08 · 统一分类与抽取模板更新"]
     state.typeRequests ||= []
+    state.permissions ||= initialPermissions()
     state.expertMention ||= {}
   }
   return state
@@ -736,6 +772,53 @@ export function handleAccessApi(input: { role: RoleCode, key: string, granted: b
   requireUnit(request.unitId).log.push([today(), roleInfo[input.role].name, input.granted ? "同意授权" : "拒绝授权", input.reason || ""])
   save()
   return result(request.status)
+}
+
+export function getPermissionsApi() {
+  return result(structuredClone(db().permissions))
+}
+
+export function togglePermissionApi(role: RoleCode, roleId: string, group: "funcs" | "libs" | "orgs" | "flows", label: string) {
+  if (role !== "hq") throw new Error("仅总部可修改权限配置")
+  const target = db().permissions.roles.find(item => item.id === roleId)
+  if (!target) throw new Error("角色不存在")
+  if (!(group in target)) throw new Error("权限项不存在")
+  const list = target[group] as string[]
+  const index = list.indexOf(label)
+  if (index >= 0) list.splice(index, 1)
+  else list.push(label)
+  db().permissions.audit.unshift({ time: nowStamp(), by: roleInfo[role].name, act: index >= 0 ? "取消权限项" : "勾选权限项", change: `${target.name} · ${label}`, reason: "角色模板调整" })
+  save()
+  return result(structuredClone(db().permissions))
+}
+
+export function savePermissionUserApi(role: RoleCode, user: PermissionUser & { reason?: string }) {
+  if (role !== "hq") throw new Error("仅总部可维护人员授权")
+  if (!user.name.trim() || !user.org.trim()) throw new Error("请填写姓名与所属组织")
+  const permissions = db().permissions
+  const row = { id: user.id || `u${Date.now()}`, name: user.name.trim(), org: user.org.trim(), role: user.role, until: user.until || "长期", status: "生效" }
+  const editing = !!user.id
+  permissions.users = editing ? permissions.users.map(item => item.id === user.id ? row : item) : permissions.users.concat(row)
+  permissions.audit.unshift({ time: nowStamp(), by: roleInfo[role].name, act: editing ? "修改授权" : "分配角色", change: `${row.name} → ${PERMISSION_ROLE_LABELS[row.role] || row.role} · ${PERMISSION_SCOPES[row.role] || "全平台"}`, reason: user.reason?.trim() || "—" })
+  save()
+  return result(structuredClone(permissions))
+}
+
+export function revokePermissionUserApi(role: RoleCode, id: string) {
+  if (role !== "hq") throw new Error("仅总部可维护人员授权")
+  const permissions = db().permissions
+  const user = permissions.users.find(item => item.id === id)
+  if (!user) throw new Error("授权记录不存在")
+  permissions.users = permissions.users.filter(item => item.id !== id)
+  permissions.audit.unshift({ time: nowStamp(), by: roleInfo[role].name, act: "收回授权", change: `${user.name} · ${PERMISSION_ROLE_LABELS[user.role] || user.role}`, reason: "岗位调整" })
+  save()
+  return result(structuredClone(permissions))
+}
+
+function nowStamp() {
+  const date = new Date()
+  const pad = (value: number) => String(value).padStart(2, "0")
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 export function getOperationsApi(role: RoleCode) {
