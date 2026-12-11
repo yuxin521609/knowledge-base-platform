@@ -1,10 +1,11 @@
 <script lang="ts" setup>
 import type { DocumentView, RoleCode, UnitView } from "../types"
 import { useRouter } from "vue-router"
-import { downloadDocument, getDocumentKnowledgeUnits, getDocuments, getTaxonomy, mockDocuments, requestDocumentAccess, syncPublishedDocuments } from "../api"
+import { downloadDocument, getDocumentKnowledgeUnits, getDocuments, getDocumentStatistics, getTaxonomy, mockDocuments, requestDocumentAccess, syncPublishedDocuments } from "../api"
 import { useInfinitePage } from "../composables/useInfinitePage"
 import { confirmAction } from "../confirm"
 import { getOwnRegion } from "../role"
+import { Document, Grid, TrendCharts } from "@element-plus/icons-vue"
 
 const props = defineProps<{ role: RoleCode, initialSource?: string }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -18,9 +19,9 @@ const syncResult = ref(mockDocuments ? sessionStorage.getItem(syncStorageKey) ||
 const detail = ref<DocumentView>()
 const detailUnits = ref<UnitView[]>([])
 const detailMeta = computed(() => detail.value ? [
-  ["来源", detail.value.source], ["类型", detail.value.status === "待抽取" ? "—" : detail.value.type],
-  ["库房", detail.value.status === "待抽取" ? "—" : libraryLabel(detail.value.lib)],
-  ["场景", detail.value.status === "待抽取" ? "—" : detail.value.scene],
+  ["来源", detail.value.source], ["类型", detail.value.type || "—"],
+  ["库房", libraryLabel(detail.value.lib)],
+  ["场景", detail.value.scene || "—"],
   ["上传人", uploader(detail.value)], ["上传时间", uploadedAt(detail.value)]
 ] : [])
 const detailTag = computed(() => detail.value?.tags.find(tag => tag !== detail.value?.scene) || (mockDocuments ? ({ "外贸关税": "鞋服出口", "农业排灌": "沙地井灌", "高载能": "光伏治沙" } as Record<string, string>)[detail.value?.scene || ""] || "台风过境" : ""))
@@ -28,17 +29,15 @@ const detailPreview = computed(() => detailUnits.value.length || detail.value?.l
 const search = ref("")
 const appliedSearch = ref("")
 const pageSize = ref(10)
-const stats: Record<string, [string, string, string, string, string, string]> = {
-  hq: ["1,236 份", "分析报告 812、工作经验方法 424", "3,980 条", "事实结论 123条、因素机理 123条、分析方法 1234条、问答对 1234条、研判案例 345条", "642 次", "累计共引用 123455 次"],
-  fj: ["486 份", "分析报告 312、工作经验方法 174", "1,412 条", "事实结论 42条、因素机理 38条、分析方法 286条、问答对 412条、研判案例 88条", "208 次", "累计共引用 28,410 次"],
-  md: ["372 份", "分析报告 246、工作经验方法 126", "1,086 条", "事实结论 35条、因素机理 52条、分析方法 214条、问答对 306条、研判案例 71条", "154 次", "累计共引用 17,820 次"],
-  qz: ["96 份", "分析报告 62、工作经验方法 34", "312 条", "事实结论 12条、因素机理 9条、分析方法 68条、问答对 92条、研判案例 23条", "46 次", "累计共引用 3,180 次"],
-  cf: ["74 份", "分析报告 48、工作经验方法 26", "236 条", "事实结论 8条、因素机理 14条、分析方法 52条、问答对 77条、研判案例 19条", "31 次", "累计共引用 2,460 次"]
-}
+const statistics = ref<{ documents: number, extracted: number, citations: number, byType: { type: string, count: number }[] }>()
 const cards = computed(() => {
-  if (!mockDocuments) return []
-  const values = stats[props.role]
-  return values ? ["已发布成果", "抽出知识单元", "本月被引用"].map((label, index) => ({ label, value: values[index * 2], note: values[index * 2 + 1] })) : []
+  if (!statistics.value) return []
+  const typeText = statistics.value.byType.map(item => `${item.type}${item.count}条`).join("、") || "暂无分类数据"
+  return [
+    { label: "已同步成果", value: `${statistics.value.documents} 份`, note: "经验成果库已发布成果", icon: Document },
+    { label: "抽出知识单元", value: `${statistics.value.extracted} 条`, note: typeText, icon: Grid },
+    { label: "本月被引用", value: `${statistics.value.citations} 次`, note: "累计被引用次数", icon: TrendCharts }
+  ]
 })
 const taxonomy = ref<Record<string, string[]>>({})
 const filters = reactive({ lib: "all" as "all" | "pub" | "mine" | "other", type: "all", source: props.initialSource || "all" })
@@ -60,6 +59,10 @@ function resetFilters() {
   search.value = ""
   appliedSearch.value = ""
   void refresh()
+}
+
+async function loadStatistics() {
+  try { statistics.value = (await getDocumentStatistics(props.role)).data } catch { statistics.value = undefined }
 }
 
 function libraryLabel(lib: string) {
@@ -151,7 +154,7 @@ async function syncPublished() {
 }
 
 getTaxonomy().then(({ data }) => { taxonomy.value = data })
-watch(() => props.role, refresh, { immediate: true })
+watch(() => props.role, () => { void refresh(); void loadStatistics() }, { immediate: true })
 watch(() => props.initialSource, source => { filters.source = source || "all"; void refresh() })
 </script>
 
@@ -159,23 +162,24 @@ watch(() => props.initialSource, source => { filters.source = source || "all"; v
   <!-- 文档筛选列表与详情预览共用当前查询状态。 -->
   <div class="documents-layout" v-loading="loading">
 
-    <section class="outcome-banner">
-      <div>
-        <strong>经验成果库已接入</strong>　成果库仍是报告和经验方法的“正本”（申报、评审、发布在那边做）；知识库不重复存文件，只同步<strong>已发布成果</strong>的目录和链接并做抽取。抽出的知识单元出处写成果编号，被引用次数回写成果库，作为成果应用的佐证。
-        <div v-if="syncResult" class="sync-result">{{ syncResult }}</div>
-      </div>
-      <div class="banner-actions"><el-button type="primary" :disabled="role === 'ex'" @click="router.push('/knowledge-base/upload')">＋ 上传文档</el-button><el-button :disabled="role === 'ex'" :loading="syncing" @click="syncPublished">同步成果</el-button></div>
-    </section>
+    <div class="module-heading"><div><h2>文档库</h2></div><div class="heading-actions"><el-button :disabled="role === 'ex'" :loading="syncing" @click="syncPublished">同步成果</el-button><el-button type="primary" :disabled="role === 'ex'" @click="router.push('/knowledge-base/upload')">＋ 上传文档</el-button></div></div>
+    <div v-if="syncResult" class="sync-result">{{ syncResult }}</div>
 
-    <div v-if="cards.length" class="document-stats"><div v-for="card in cards" :key="card.label" class="document-stat"><div><span>{{ card.label }}</span><strong>{{ card.value }}</strong></div><small>{{ card.note }}</small></div></div>
+    <div v-if="cards.length" class="document-stats">
+      <div v-for="card in cards" :key="card.label" class="document-stat">
+        <el-icon class="document-stat-deco"><component :is="card.icon" /></el-icon>
+        <div class="document-stat-left"><span class="document-stat-icon"><el-icon><component :is="card.icon" /></el-icon></span><span class="document-stat-label">{{ card.label }}</span></div>
+        <div class="document-stat-body"><strong>{{ card.value }}</strong><small>{{ card.note }}</small></div>
+      </div>
+    </div>
 
     <div class="kb-filter documents-filter">
       <div class="document-filter-fields">
-        <label class="document-filter-field"><span>库房</span><el-select v-model="filters.lib"><el-option v-for="option in libraryOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></label>
-        <label class="document-filter-field"><span>来源</span><el-select v-model="filters.source"><el-option v-for="option in sourceOptions" :key="option[0]" :label="option[1]" :value="option[0]" /></el-select></label>
-        <label class="document-filter-field"><span>类型</span><el-select v-model="filters.type"><el-option label="全部" value="all" /><el-option v-for="item in taxonomy['文档类型'] || []" :key="item" :label="item" :value="item" /></el-select></label>
-        <label class="document-filter-field"><span>名称</span><el-input v-model="search" clearable placeholder="请输入文档名称" @keyup.enter="searchDocuments" /></label>
+        <label class="document-filter-field"><span>库房</span><el-select v-model="filters.lib" class="document-filter-library"><el-option v-for="option in libraryOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></label>
+        <label class="document-filter-field"><span>来源</span><el-select v-model="filters.source" class="document-filter-source"><el-option v-for="option in sourceOptions" :key="option[0]" :label="option[1]" :value="option[0]" /></el-select></label>
+        <label class="document-filter-field"><span>类型</span><el-select v-model="filters.type" class="document-filter-type"><el-option label="全部" value="all" /><el-option v-for="item in taxonomy['文档类型'] || []" :key="item" :label="item" :value="item" /></el-select></label>
       </div>
+      <el-input v-model="search" clearable placeholder="搜索" class="document-filter-keyword" @keyup.enter="searchDocuments" />
       <div class="document-filter-actions"><el-button type="primary" @click="searchDocuments">搜索</el-button><el-button @click="resetFilters">重置</el-button></div>
     </div>
 
@@ -183,9 +187,9 @@ watch(() => props.initialSource, source => { filters.source = source || "all"; v
     <el-table :data="docs" class="documents-table" height="100%" empty-text="暂无文档" @row-click="row => openDetail(row as DocumentView)">
       <el-table-column label="文档" min-width="280"><template #default="scope"><button class="document-name" :title="scope.row.name" @click.stop="openDetail(scope.row as DocumentView)">{{ scope.row.name }}{{ scope.row.locked ? '（目录）' : '' }}</button><div class="document-size">{{ scope.row.size }}</div></template></el-table-column>
       <el-table-column label="来源" width="108"><template #default="scope"><span class="source-tag" :data-source="scope.row.source">{{ scope.row.source === '经验成果库' ? '成果库' : '本库上传' }}</span></template></el-table-column>
-      <el-table-column label="类型" width="90"><template #default="scope">{{ scope.row.status === '待抽取' ? '' : scope.row.type }}</template></el-table-column>
-      <el-table-column label="库房" min-width="138"><template #default="scope"><span v-if="scope.row.status !== '待抽取'" class="library-tag" :data-tone="libraryTone(scope.row.lib)">{{ libraryLabel(scope.row.lib) }}</span></template></el-table-column>
-      <el-table-column label="场景" min-width="110"><template #default="scope">{{ scope.row.status === '待抽取' ? '' : scope.row.scene }}</template></el-table-column>
+      <el-table-column label="类型" width="90"><template #default="scope">{{ scope.row.type || '—' }}</template></el-table-column>
+      <el-table-column label="库房" min-width="138"><template #default="scope"><span class="library-tag" :data-tone="libraryTone(scope.row.lib)">{{ libraryLabel(scope.row.lib) }}</span></template></el-table-column>
+      <el-table-column label="场景" min-width="110"><template #default="scope">{{ scope.row.scene || '—' }}</template></el-table-column>
       <el-table-column label="上传人" min-width="150" show-overflow-tooltip><template #default="scope">{{ uploader(scope.row as DocumentView) }}</template></el-table-column>
       <el-table-column label="上传时间" width="118"><template #default="scope">{{ uploadedAt(scope.row as DocumentView) }}</template></el-table-column>
       <el-table-column prop="extractedCount" label="抽出知识单元" width="125" />
@@ -204,46 +208,29 @@ watch(() => props.initialSource, source => { filters.source = source || "all"; v
 .documents-layout { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
 .document-list-scroll { flex: 1 1 auto; min-height: 0; overflow: hidden; border: 1px solid var(--kb-line); border-radius: 10px; }
 .document-pagination { flex: 0 0 auto; justify-content: flex-end; min-height: 46px; padding-top: 10px; }
-.outcome-banner {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
-  margin-bottom: 16px;
-  padding: 14px 16px;
-  border: 1px solid var(--kb-line);
-  border-left: 4px solid #2455c8;
-  border-radius: 12px;
-  background: #fff;
-  color: var(--kb-ink);
-  font-size: 12px;
-  line-height: 1.7;
-}
-.outcome-banner > div:first-child { flex: 1 1 520px; }
-.banner-actions { display: flex; flex: 0 0 auto; gap: 8px; margin-left: auto; }
-.banner-actions :deep(.kb-button) { margin: 0; }
-.document-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
-.document-stat { padding: 14px 16px; border: 1px solid var(--kb-line); border-radius: 12px; background: #fff; }
-.document-stat div { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-.document-stat span, .document-stat small { color: var(--kb-muted); font-size: 12px; }
-.document-stat strong { color: var(--kb-ink); font-size: 20px; }
-.document-stat small { display: block; margin-top: 6px; }
-.outcome-banner strong:first-child { font-size: 13px; }
-.sync-result { color: #1b6b36; font-size: 12px; font-weight: 600; }
+.module-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.module-heading h2 { margin: 0; font-size: 22px; }
+.heading-actions { display: flex; align-items: center; gap: 10px; }
+.heading-actions :deep(.kb-button) { margin: 0; }
+.sync-result { margin: 0 0 12px; color: #1b6b36; font-size: 12px; font-weight: 600; }
 
-.kb-filter.documents-filter {
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 18px;
-  flex: 0 0 auto;
-  padding: 14px 16px;
-  background: #fff;
-}
-.document-filter-fields { display: flex; align-items: center; gap: 12px 18px; flex-wrap: wrap; }
-.document-filter-field { display: flex; align-items: center; gap: 8px; color: #56616f; font-size: 12px; white-space: nowrap; }
-.document-filter-field :deep(.kb-select), .document-filter-field :deep(.kb-input) { width: 240px; }
-.document-filter-actions { display: flex; gap: 8px; margin-left: auto; }
-.document-filter-actions :deep(.kb-button + .kb-button) { margin-left: 0; }
+.document-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.document-stat { position: relative; display: flex; align-items: center; gap: 16px; min-width: 0; padding: 10px 14px; overflow: hidden; border: 1px solid var(--kb-line); border-radius: 12px; background: #fff; }
+.document-stat-left { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 58px; }
+.document-stat-icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 10px; background: #D6E6FB; color: #2459C7; font-size: 18px; }
+.document-stat-label { color: #56616F; font-size: 11px; font-weight: 600; line-height: 1.2; white-space: nowrap; }
+.document-stat-body { flex: 1 1 auto; min-width: 0; }
+.document-stat-body strong { display: block; margin: 0 0 3px; color: #2459C7; font-size: 21px; line-height: 1; letter-spacing: .3px; }
+.document-stat-body small { display: block; color: #8A94A3; font-size: 10.5px; line-height: 1.5; }
+.document-stat-deco { position: absolute; right: -8px; top: -12px; width: 84px; height: 84px; color: #2F6FE4; font-size: 84px; opacity: .1; pointer-events: none; }
+
+.kb-filter.documents-filter { align-items: center; gap: 10px; flex: 0 0 auto; padding: 12px 16px; background: #fff; }
+.document-filter-fields { flex: 1 1 auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.document-filter-field { display: flex; align-items: center; gap: 8px; color: #56616f; font-size: 13px; white-space: nowrap; }
+.document-filter-field :deep(.kb-select) { width: 220px; }
+.document-filter-keyword { flex: 0 0 220px; width: 220px; }
+.document-filter-actions { display: flex; gap: 10px; }
+.document-filter-actions :deep(.kb-button) { margin: 0; }
 
 .documents-table { width: 100%; }
 .documents-table :deep(.kb-table__header th) { background: #f7f9fc; color: #53627a; font-size: 13px; font-weight: 600; }

@@ -1,5 +1,5 @@
 import type { AxiosRequestConfig } from "axios"
-import type { CreateUnitInput, DocumentFilters, DocumentView, Factor, KnowledgeDocument, KnowledgeType, LibrarySummary, OperationsData, Page, QaActionInput, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitActionInput, UnitFilterOptions, UnitFilters, UnitPage, UnitTypeCode, UnitView, UploadDocumentInput } from "./types"
+import type { CreateUnitInput, DocumentFilters, DocumentStatistics, DocumentView, Factor, KnowledgeDocument, KnowledgeType, LibrarySummary, OperationsData, Page, QaActionInput, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitActionInput, UnitFilterOptions, UnitFilters, UnitPage, UnitTypeCode, UnitView, UploadDocumentInput } from "./types"
 import { request } from "@/http/axios"
 import { unitFilterOptions } from "./constants"
 import * as mock from "./mock"
@@ -32,7 +32,7 @@ export const getLibraries = (role: RoleCode, page = 1) => call<Page<LibrarySumma
 )
 
 export const getSampleQuestions = (page = 1) => call<Page<string>>(
-  { url: "knowledge/questions/samples/list-page", method: "post", data: { page, pageSize: 10 } }, async () => localPage((await mock.getQuestionsApi()).data, page)
+  { url: "knowledge/questions/samples/list-page", method: "post", data: { page, pageSize: 20 } }, async () => localPage((await mock.getQuestionsApi()).data, page, 20)
 )
 
 export const getSampleFiles = (page = 1) => call<Page<SampleFile>>(
@@ -113,6 +113,10 @@ export const getDocuments = (filters: DocumentFilters) => {
   const { role, ...data } = filters
   return call<Page<DocumentView>>({ url: "knowledge/documents/list-page", method: "post", data: { page: 1, pageSize: 10, ...data } }, async () => localPage((await mock.getDocumentsApi(filters)).data, filters.page, filters.pageSize))
 }
+
+export const getDocumentStatistics = (role: RoleCode) => call<DocumentStatistics>(
+  { url: "knowledge/documents/statistics", method: "get" }, () => mock.getDocumentStatisticsApi(role)
+)
 
 // 演示文档的关联知识来自同一份演示数据，避免混入后端知识。
 export function getDocumentKnowledgeUnits(role: RoleCode) {

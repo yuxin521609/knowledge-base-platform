@@ -1,6 +1,6 @@
 export type RoleCode = "fj" | "qz" | "md" | "cf" | "hq" | "ex"
-export type KnowledgeType = "事实结论" | "因素机理" | "分析方法" | "问答对" | "研判案例"
-export type UnitTypeCode = "fact" | "mechanism" | "method" | "qa" | "case"
+export type KnowledgeType = "事实结论" | "因素机理" | "分析方法" | "问答对" | "研判案例" | "流程知识"
+export type UnitTypeCode = "fact" | "mechanism" | "method" | "qa" | "case" | "process"
 // c0/c1：地市确认与省级审核；p：省级库；s：共享审核；g：通用库。
 export type UnitStage = "c0" | "c1" | "p" | "s" | "g"
 // 等级依次为草稿、单位认可、专家认证、后验验证。
@@ -10,6 +10,9 @@ export type UnitAction = "confirm-city" | "revise-return" | "discard-city" | "su
 // 持久化的知识实体；UnitView 额外包含当前身份的授权与操作信息。
 export interface KnowledgeUnit {
   id: string
+  createdAt?: string
+  subtype?: string
+  analysisDimension?: string
   type: KnowledgeType
   title: string
   content: string
@@ -37,6 +40,7 @@ export interface KnowledgeUnit {
 }
 
 export interface UnitView extends KnowledgeUnit {
+  canAmend?: boolean
   flowStatus: string
   locked: boolean
   accessStatus: "none" | "pending" | "granted" | "denied"
@@ -49,6 +53,8 @@ export interface UnitFilters {
   type?: string
   level?: string
   source?: string
+  knowledgeStatus?: string
+  knowledgeSource?: string
   keyword?: string
   page?: number
   pageSize?: number
@@ -84,7 +90,7 @@ export interface CreateUnitInput {
 export interface UnitActionInput {
   id: string
   role: RoleCode
-  action: UnitAction
+  action: UnitAction | "amend"
   reason?: string
   shareScope?: string
   experts?: string[]
@@ -166,6 +172,15 @@ export interface QaAnswer {
   mode: string
   points: [string, string][]
   refs: string[]
+  usedRule?: string
+  usedSrc?: string
+}
+
+export interface DocumentStatistics {
+  documents: number
+  extracted: number
+  citations: number
+  byType: { type: KnowledgeType, count: number }[]
 }
 
 export interface QaResult {

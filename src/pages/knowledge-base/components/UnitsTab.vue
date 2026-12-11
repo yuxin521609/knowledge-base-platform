@@ -6,6 +6,8 @@ import { confirmAction } from "../confirm"
 import { actionLabels, qualityLabel } from "../constants"
 import { flowStatus, flowSteps } from "../flow"
 import { getOwnRegion } from "../role"
+import { knowledgeSource, knowledgeSources, knowledgeStatus, knowledgeStatuses, knowledgeSubtype, scopeFields, storedAt, typeNames } from "../presentation"
+import { ChatDotRound, Connection, DataAnalysis, Document, Grid, Operation, Share } from "@element-plus/icons-vue"
 
 const props = defineProps<{ role: RoleCode, selectedId?: string, shareRequested?: boolean }>()
 const emit = defineEmits<{ changed: [], openTodos: [], shareOpened: [] }>()
@@ -23,6 +25,8 @@ const type = ref("all")
 const lib = ref<"all" | "pub" | "mine" | "other">("all")
 const level = ref("all")
 const source = ref("all")
+const knowledgeStatusFilter = ref("all")
+const knowledgeSourceFilter = ref("all")
 const keyword = ref("")
 const appliedKeyword = ref("")
 const expandedId = ref("")
@@ -51,6 +55,10 @@ const ownLibrary = computed(() => getOwnRegion()?.provinceName || ({ fj: "福建
 const libraryOptions = computed(() => filterOptions.value.libraryScope
   .filter(option => option.code !== "mine" || (props.role !== "hq" && props.role !== "ex"))
   .map(option => ({ value: option.code as typeof lib.value, label: option.label })))
+const overviewItems = computed(() => [
+  { code: "all", label: "全部", icon: Grid },
+  ...filterOptions.value.unitType.filter(item => item.code !== "all").sort((a, b) => ["fact", "method", "process", "mechanism", "case", "qa"].indexOf(a.code) - ["fact", "method", "process", "mechanism", "case", "qa"].indexOf(b.code)).map(item => ({ code: item.code, label: typeNames[item.storedValue as keyof typeof typeNames] || item.label, icon: ({ fact: Document, mechanism: Connection, method: DataAnalysis, process: Share, case: Operation, qa: ChatDotRound } as Record<string, typeof Grid>)[item.code] || Document }))
+])
 getUnitFilterOptions().then(({ data }) => { filterOptions.value = data }).catch((error) => { enumsError.value = true; ElMessage.error((error as Error).message) })
 let requestId = 0
 
@@ -76,6 +84,19 @@ function statusTone(status: string) {
   return "draft"
 }
 
+// 右上角质量色带颜色，与原型一致（lv0 灰 / lv1 绿 / lv2 橙 / lv3 青绿）。
+const ribbonBg = [["#8E99A8", "#6B7785"], ["#0E7A5E", "#0A5B46"], ["#C8791E", "#9A3412"], ["#1B9E84", "#0F5138"]]
+function ribbonStyle(unit: UnitView) {
+  const [background, fold] = ribbonBg[unit.lv] || ribbonBg[0]
+  return { background, "--fold": fold } as Record<string, string>
+}
+// 知识来源标签颜色，与原型一致。
+const sourceBg: Record<string, [string, string]> = { "直接录入": ["#FFF4E5", "#9A3412"], "本地上传": ["#EEF1F5", "#3A4655"], "经验成果同步": ["#E6F6F1", "#1B9E84"], "智能问答对": ["#E8F1FE", "#2F6FE4"], "知识沉淀": ["#E6F4F1", "#0F5C44"] }
+function sourceStyle(unit: UnitView) {
+  const [background, color] = sourceBg[knowledgeSource(unit)] || ["#EEF1F5", "#3A4655"]
+  return { background, color }
+}
+
 async function revealSelected(id?: string) {
   // 从待办跳转时单独取目标详情，无需逐页加载到目标位置。
   if (!id) return
@@ -95,7 +116,7 @@ async function revealSelected(id?: string) {
 }
 
 function filters(page: number) {
-  return { role: props.role, type: type.value, lib: lib.value, level: level.value, source: source.value, keyword: appliedKeyword.value, page, pageSize: pageSize.value }
+  return { role: props.role, type: type.value, lib: lib.value, level: level.value, source: source.value, knowledgeStatus: knowledgeStatusFilter.value, knowledgeSource: knowledgeSourceFilter.value, keyword: appliedKeyword.value, page, pageSize: pageSize.value }
 }
 
 async function loadPage(pageNumber = 1) {
@@ -130,6 +151,8 @@ function resetFilters() {
   lib.value = "all"
   level.value = "all"
   source.value = "all"
+  knowledgeStatusFilter.value = "all"
+  knowledgeSourceFilter.value = "all"
   keyword.value = ""
   appliedKeyword.value = ""
   if (!resetType) void refresh()
@@ -176,13 +199,22 @@ async function doAction(unit: UnitView, action: UnitAction) {
   }
 }
 
+function isReturnEdit(unit: UnitView) {
+  return !!unit.returnReason || unit.actions.includes("revise-return")
+}
+
+function canEditUnit(unit: UnitView) {
+  return !!unit.canAmend || unit.actions.includes("revise-return")
+}
+
 async function saveRevision(unit: UnitView) {
   if (!editDraft.value.trim()) { ElMessage.warning("修改内容不能为空"); return }
-  if (!await confirmAction("保存修改并重新确认", unit.title)) return
+  const returnEdit = isReturnEdit(unit)
+  if (!await confirmAction(returnEdit ? "保存修改并重新确认" : "保存修改并重新提交审核", unit.title)) return
   try {
-    await runKnowledgeAction({ id: unit.id, role: props.role, action: "revise-return", reason: editDraft.value })
+    await runKnowledgeAction({ id: unit.id, role: props.role, action: returnEdit ? "revise-return" : "amend", reason: editDraft.value })
     editingId.value = ""
-    ElMessage.success(unit.stage === "c0" ? "已保存修改并确认，可提交省级" : "已保存修改，可重新提请专家认证")
+    ElMessage.success(returnEdit ? unit.stage === "c0" ? "已保存修改并确认，可提交省级" : "已保存修改，可重新提请专家认证" : "已保存修改，按新建流程重新提交审核")
     await refresh()
     emit("changed")
   } catch (error) { ElMessage.error((error as Error).message) }
@@ -216,89 +248,96 @@ watch(() => props.selectedId, id => { void revealSelected(id) })
 <template>
   <!-- 筛选区、分页知识列表和共享范围选择由当前 Tab 自行维护。 -->
   <div v-loading="loading || (!filterOptions.unitType.length && !enumsError)" class="units-tab-layout">
-    <div class="kb-filter unit-filter">
-      <div class="filter-fields">
-        <label class="filter-field"><span>库房</span><el-select v-model="lib"><el-option v-for="option in libraryOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></label>
-        <label class="filter-field"><span>质量</span><el-select v-model="level"><el-option v-for="option in filterOptions.qualityLevel" :key="option.code" :label="option.label" :value="option.code" /></el-select></label>
-        <label class="filter-field"><span>来源</span><el-select v-model="source"><el-option v-for="option in filterOptions.unitSource" :key="option.code" :label="option.label" :value="option.code" /></el-select></label>
-        <label class="filter-field"><span>名称</span><el-input v-model="keyword" clearable placeholder="请输入知识名称" @keyup.enter="search" /></label>
-      </div>
-      <div class="filter-actions"><el-button type="primary" @click="search">搜索</el-button><el-button @click="resetFilters">重置</el-button></div>
-    </div>
-
-    <div class="unit-type-toolbar">
-      <div class="unit-types" role="tablist" aria-label="知识类型">
-        <button v-for="option in filterOptions.unitType" :key="option.code" type="button" role="tab" class="type-tab" :class="{ selected: type === option.code }" :aria-selected="type === option.code" @click="type = option.code">
-          {{ option.label }} <span class="type-count">{{ countOf(option.code) }}</span>
+    <div class="module-heading"><div><span class="heading-mark"></span><h2>知识单元</h2></div><div class="heading-actions"><el-button @click="showUnconfigured()">因素图谱</el-button><el-button type="primary" :disabled="role === 'ex'" @click="router.push('/knowledge-base/new')">＋ 新增知识</el-button></div></div>
+    <!-- 知识概览：与原型一致的水平统计卡片，点击即按类型筛选 -->
+    <div class="kb-sec">
+      <div class="kb-sec-hd"><span class="t">知识概览</span></div>
+      <div class="kb-stats">
+        <button v-for="option in overviewItems" :key="option.code" type="button" class="typecard" :class="{ on: type === option.code }" @click="type = option.code">
+          <span class="tc-icon"><el-icon><component :is="option.icon" /></el-icon></span>
+          <span class="tc-meta"><span class="tc-label">{{ option.label }}</span><span class="tc-val"><b>{{ option.code === 'all' ? countOf('all') : countOf(option.code) }}</b><i>条</i></span></span>
         </button>
       </div>
-      <div class="unit-type-actions"><el-button @click="showUnconfigured()">因素图谱</el-button><el-button type="primary" :disabled="role === 'ex'" @click="router.push('/knowledge-base/new')">＋ 新增知识</el-button></div>
     </div>
 
-    <div v-if="units.length && filterOptions.unitType.length" ref="listHost" class="unit-list-wrap">
-      <div class="unit-list-head"><span aria-hidden="true"></span><span>知识名称</span><span>类型</span><span>库房</span><span>来源</span><span>质量</span><span>流转状态</span><span>操作</span></div>
-      <div class="unit-list">
-      <article v-for="unit in units" :key="unit.id" class="unit-row" :data-id="unit.id">
-        <div class="unit-summary" @click="expandedId = expandedId === unit.id ? '' : unit.id">
-          <button type="button" class="unit-expand" :class="{ 'unit-expand--open': expandedId === unit.id }" :aria-label="expandedId === unit.id ? '收起详情' : '展开详情'" :aria-expanded="expandedId === unit.id" @click.stop="expandedId = expandedId === unit.id ? '' : unit.id"></button>
-          <button type="button" class="unit-title" :aria-expanded="expandedId === unit.id" @click.stop="expandedId = expandedId === unit.id ? '' : unit.id">{{ unit.title }}</button>
-          <span class="unit-type" :data-type="unit.type">{{ typeLabel(unit.type) }}</span>
-          <span class="unit-library" :data-tone="libraryTone(unit)">{{ libraryName(unit) }}</span>
-          <span class="unit-source" :data-source="unit.how || '文档抽取'">{{ sourceLabel(unit.how || '文档抽取') }}</span>
-          <span class="unit-level">{{ qualityLabel(unit.lv, filterOptions.qualityLevel) }}</span>
-          <span class="unit-flow-status" :data-tone="statusTone(unit.flowStatus || flowStatus(unit))">{{ unit.flowStatus || flowStatus(unit) }}</span>
-          <div class="unit-actions" @click.stop>
-            <el-button v-if="hasReview(unit)" class="kb-list-action kb-list-action--secondary" size="small" @click="emit('openTodos')">去审核</el-button>
-            <el-button v-else-if="primaryAction(unit)" class="kb-list-action kb-list-action--primary" size="small" @click="doAction(unit, primaryAction(unit)!)">{{ actionLabels[primaryAction(unit)!] }}</el-button>
-            <el-button v-else-if="unit.actions.includes('cite')" class="kb-list-action kb-list-action--secondary" size="small" @click="doAction(unit, 'cite')">复制引用</el-button>
-            <el-button v-if="unit.locked && unit.actions.includes('request-access')" class="kb-list-action kb-list-action--secondary" size="small" @click="doAction(unit, 'request-access')">申请查看</el-button>
+    <!-- 筛选：库房 / 知识状态 / 知识来源 + 右侧关键词搜索，与原型一致 -->
+    <div class="kb-sec">
+      <div class="kb-sec-hd"><span class="t">筛选</span></div>
+      <div class="kb-filter">
+        <span class="kb-fl">库房</span>
+        <el-select v-model="lib" class="kb-filter-select"><el-option v-for="option in libraryOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select>
+        <span class="kb-fl">知识状态</span>
+        <el-select v-model="knowledgeStatusFilter" class="kb-filter-select"><el-option label="全部" value="all" /><el-option v-for="item in knowledgeStatuses" :key="item" :label="item" :value="item" /></el-select>
+        <span class="kb-fl">知识来源</span>
+        <el-select v-model="knowledgeSourceFilter" class="kb-filter-select"><el-option label="全部" value="all" /><el-option v-for="item in knowledgeSources" :key="item" :label="item" :value="item" /></el-select>
+        <span class="kb-filter-spacer"></span>
+        <el-input v-model="keyword" clearable placeholder="搜索关键词" class="kb-filter-keyword" @keyup.enter="search" />
+        <div class="kb-filter-actions"><el-button type="primary" @click="search">搜索</el-button><el-button @click="resetFilters">重置</el-button></div>
+      </div>
+    </div>
+
+    <!-- 知识列表：原型卡片布局，保留 listHost 与分页 -->
+    <div class="kb-sec kb-sec--list">
+      <div class="kb-sec-hd"><span class="t">知识列表</span></div>
+      <div v-if="units.length && filterOptions.unitType.length" ref="listHost" class="kb-list">
+        <article v-for="unit in units" :key="unit.id" class="kb-unit" :data-id="unit.id">
+          <span class="kb-ribbon" :style="ribbonStyle(unit)">{{ knowledgeStatus(unit) }}</span>
+          <div class="kb-uhead">
+            <span class="unit-type" :data-type="unit.type">{{ typeNames[unit.type] }}<template v-if="knowledgeSubtype(unit)"> · {{ knowledgeSubtype(unit) }}</template></span>
+            <strong class="kb-utitle">{{ unit.title }}</strong>
+            <span class="unit-source" :style="sourceStyle(unit)">{{ knowledgeSource(unit) }}</span>
+            <span class="unit-library" :data-tone="libraryTone(unit)">{{ libraryName(unit) }}</span>
           </div>
-        </div>
-        <div v-if="expandedId === unit.id" class="unit-detail">
-        <div class="unit-main">
-          <template v-if="!unit.locked">
-            <el-input v-if="editingId === unit.id" v-model="editDraft" type="textarea" :rows="5" /><p v-else class="unit-content">{{ unit.content }}</p>
-            <div class="unit-meta">出处：{{ unit.src }} · 适用：{{ unit.scope }} · 有效期至 {{ unit.until }} · 贡献：{{ unit.by }}</div>
-            <div v-if="unit.use" class="unit-usage">调用方：{{ unit.use }}</div>
-            <div v-if="unit.returnReason" class="unit-return">退回修改意见：{{ unit.returnReason }}</div>
-          </template>
-          <div v-else class="unit-locked">
-            他省本地知识：目录可见，内容需授权。
-            <span v-if="unit.accessStatus === 'pending'">授权申请中…</span>
-            <span v-else-if="unit.accessStatus === 'denied'">授权未通过</span>
+          <div class="kb-umain">
+            <template v-if="!unit.locked">
+              <el-input v-if="editingId === unit.id" v-model="editDraft" type="textarea" :rows="5" class="kb-uedit" />
+              <p v-else class="kb-ucontent">{{ unit.content }}</p>
+              <div class="kb-ubody">
+                <div class="kb-ufield"><span class="kb-ufk">出处</span><span class="kb-ufv">{{ unit.src }}</span></div>
+                <div class="kb-ufield"><span class="kb-ufk">适用范围</span><span class="kb-ufv">{{ scopeFields(unit).space }}</span></div>
+                <div class="kb-ufield"><span class="kb-ufk">分析维度</span><span class="kb-ufv">{{ scopeFields(unit).dimension }}</span></div>
+                <div class="kb-ufield"><span class="kb-ufk">入库时间</span><span class="kb-ufv">{{ storedAt(unit) }}</span></div>
+                <div class="kb-ufield"><span class="kb-ufk">贡献人</span><span class="kb-ufv">{{ unit.by }}</span></div>
+                <div v-if="unit.use" class="kb-ufield kb-ufield--full"><span class="kb-ufk">调用方</span><span class="kb-ufv">{{ unit.use }}</span></div>
+                <div v-if="unit.returnReason" class="kb-ureturn">退回修改意见：{{ unit.returnReason }}</div>
+              </div>
+            </template>
+            <div v-else class="kb-ulock">
+              他省本地知识：目录可见，内容需授权。
+              <span v-if="unit.accessStatus === 'pending'">授权申请中…</span>
+              <span v-else-if="unit.accessStatus === 'denied'">授权未通过</span>
+              <el-button v-if="unit.locked && unit.actions.includes('request-access')" link class="kb-lock-btn" @click="doAction(unit, 'request-access')">申请查看</el-button>
+            </div>
           </div>
-        </div>
-        <div class="unit-side">
-          <div class="unit-quality" :data-level="unit.lv">
-            <span v-for="option in filterOptions.qualityLevel.filter(item => item.code !== 'all')" :key="option.code" :class="{ complete: Number(option.code) <= unit.lv }">{{ option.label }}</span>
-          </div>
-          <div class="unit-actions">
-            <template v-if="editingId === unit.id"><el-button class="kb-list-action kb-list-action--primary" size="small" @click="saveRevision(unit)">保存并确认</el-button></template>
+          <div class="kb-uacts">
+            <div class="kb-ucites">被引用 <b>{{ unit.cites }}</b> 次</div>
+            <template v-if="editingId === unit.id">
+              <el-button class="kb-list-action kb-list-action--primary" @click="saveRevision(unit)">{{ isReturnEdit(unit) ? '保存并确认' : '保存并重新提交审核' }}</el-button>
+              <el-button @click="editingId = ''">取消</el-button>
+            </template>
             <template v-else>
-              <el-button v-if="hasReview(unit)" class="kb-list-action kb-list-action--secondary" size="small" @click="emit('openTodos')">去审核</el-button>
-              <el-button v-for="action in cardActions(unit)" :key="action" size="small" :class="['kb-list-action', action === primaryAction(unit) ? 'kb-list-action--primary' : 'kb-list-action--secondary']" @click="doAction(unit, action)">{{ actionLabels[action] }}</el-button>
-              <el-button v-if="unit.actions.includes('revise-return')" class="kb-list-action kb-list-action--secondary" size="small" @click="editingId = unit.id; editDraft = unit.content">修改</el-button>
-              <el-button v-if="unit.rule && !unit.locked" class="kb-list-action kb-list-action--secondary" size="small" @click="showUnconfigured('知识规则')">规则 {{ unit.rule.split(' ')[0] }}</el-button>
-              <el-button v-if="unit.stage === 'c1' && (role === 'qz' || role === 'cf')" class="kb-list-action kb-list-action--secondary" size="small" disabled>省级审核中</el-button>
-              <el-button v-if="unit.stage === 'p' && unit.lv === 1 && (role === 'fj' || role === 'md') && unit.lib === ownLibrary && !unit.actions.includes('request-expert')" class="kb-list-action kb-list-action--secondary" size="small" disabled>专家认证中</el-button>
-              <el-button v-if="unit.stage === 's' && (role === 'fj' || role === 'md') && unit.lib === ownLibrary" class="kb-list-action kb-list-action--secondary" size="small" disabled>总部审核中</el-button>
-              <el-button v-if="unit.stage === 'g' && unit.origin === ownLibrary" class="kb-list-action kb-list-action--secondary" size="small" disabled>{{ unit.trial ? '通用库试用中' : '已入通用库' }}</el-button>
+              <el-button v-if="hasReview(unit)" class="kb-list-action kb-list-action--secondary" @click="emit('openTodos')">去审核</el-button>
+              <el-button v-for="action in cardActions(unit)" :key="action" :class="['kb-list-action', action === primaryAction(unit) ? 'kb-list-action--primary' : 'kb-list-action--secondary']" @click="doAction(unit, action)">{{ actionLabels[action] }}</el-button>
+              <el-button v-if="canEditUnit(unit)" class="kb-list-action kb-list-action--secondary" @click="editingId = unit.id; editDraft = unit.content">修改</el-button>
+              <el-button v-if="unit.rule && !unit.locked" class="kb-list-action kb-list-action--secondary" @click="showUnconfigured('知识规则')">规则 {{ unit.rule.split(' ')[0] }}</el-button>
+              <el-button v-if="unit.stage === 'c1' && (role === 'qz' || role === 'cf')" class="kb-list-action kb-list-action--secondary" disabled>省级审核中</el-button>
+              <el-button v-if="unit.stage === 'p' && unit.lv === 1 && (role === 'fj' || role === 'md') && unit.lib === ownLibrary && !unit.actions.includes('request-expert')" class="kb-list-action kb-list-action--secondary" disabled>专家认证中</el-button>
+              <el-button v-if="unit.stage === 's' && (role === 'fj' || role === 'md') && unit.lib === ownLibrary" class="kb-list-action kb-list-action--secondary" disabled>总部审核中</el-button>
+              <el-button v-if="unit.stage === 'g' && unit.origin === ownLibrary" class="kb-list-action kb-list-action--secondary" disabled>{{ unit.trial ? '通用库试用中' : '已入通用库' }}</el-button>
             </template>
           </div>
-        </div>
-        <div class="unit-flow">
-          <span class="unit-flow-label">流转</span>
-          <template v-for="(step, index) in flowSteps(unit)" :key="index">
-            <span class="unit-flow-step" :data-state="step.state">{{ step.label }}</span>
-            <span v-if="!step.last" class="unit-flow-arrow">›</span>
-          </template>
-          <el-button v-if="!unit.locked" class="unit-log-toggle" link size="small" @click="toggleLog(unit)">{{ openLogId === unit.id ? '收起流转记录' : `流转记录（${unit.log.length}）` }}</el-button>
-        </div>
-        <div v-if="openLogId === unit.id && !unit.locked" class="unit-log">
-          <div v-for="(entry, index) in unit.log" :key="index"><span>{{ entry[0] }}</span><strong>{{ entry[1] }}</strong><span>{{ entry[2] }}</span><span>{{ entry[3] }}</span></div>
-        </div>
-        </div>
-      </article>
+          <div class="kb-uflow">
+            <span class="kb-uflow-label">流转</span>
+            <template v-for="(step, index) in flowSteps(unit)" :key="index">
+              <span class="unit-flow-step" :data-state="step.state">{{ step.label }}</span>
+              <span v-if="!step.last" class="unit-flow-arrow">›</span>
+            </template>
+            <el-button v-if="!unit.locked" class="kb-log-toggle" link size="small" @click="toggleLog(unit)">{{ openLogId === unit.id ? '收起流转记录' : `流转记录（${unit.log.length}）` }}</el-button>
+          </div>
+          <div v-if="openLogId === unit.id && !unit.locked" class="kb-uexpand unit-log">
+            <div v-for="(entry, index) in unit.log" :key="index"><span>{{ entry[0] }}</span><strong>{{ entry[1] }}</strong><span>{{ entry[2] }}</span><span>{{ entry[3] }}</span></div>
+          </div>
+        </article>
       </div>
     </div>
     <el-pagination class="unit-pagination" background :current-page="currentPage" :page-size="pageSize" :page-sizes="[10, 20, 50]" :total="total" layout="total, prev, pager, next, sizes, jumper" @current-change="loadPage" @size-change="changePageSize" />
@@ -320,113 +359,105 @@ watch(() => props.selectedId, id => { void revealSelected(id) })
 </template>
 
 <style lang="scss" scoped>
-.units-tab-layout { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
-.unit-type-toolbar { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; min-width: 0; padding: 8px 12px; border: 1px solid var(--kb-line); border-bottom: 0; border-radius: 10px 10px 0 0; background: #fff; }
-.unit-types { display: flex; gap: 4px; flex: 0 1 auto; min-width: 0; padding: 3px 0; overflow-x: auto; scrollbar-color: #c4cad3 transparent; scrollbar-width: thin; }
-.unit-types::-webkit-scrollbar { height: 4px; }
-.unit-types::-webkit-scrollbar-thumb { border-radius: 4px; background: #c4cad3; }
-.unit-type-actions { display: flex; flex: 0 0 auto; gap: 8px; margin-left: auto; }
-.unit-type-actions :deep(.kb-button + .kb-button) { margin-left: 0; }
-.type-tab { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 7px; min-height: 34px; padding: 5px 12px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #627087; font-size: 13px; white-space: nowrap; cursor: pointer; }
-.type-tab:hover { background: #f3f6fb; color: #2455c8; }
-.type-tab.selected { border-color: #c8d9fa; background: #edf3ff; color: #2455c8; font-weight: 600; }
-.type-count { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 11px; background: #eef1f5; color: #56616f; font-size: inherit; line-height: 1; }
-.type-tab.selected .type-count { background: #fff; color: #2455c8; }
-.kb-filter.unit-filter { align-items: center; justify-content: space-between; gap: 12px 18px; flex: 0 0 auto; padding: 14px 16px; border-color: var(--kb-line); border-radius: 10px; background: #fff; }
-.filter-fields { display: flex; align-items: center; gap: 12px 18px; flex-wrap: wrap; }
-.filter-field { display: flex; align-items: center; gap: 8px; color: #56616f; font-size: 12px; white-space: nowrap; }
-.filter-field :deep(.kb-select), .filter-field :deep(.kb-input) { width: 240px; }
-.filter-actions { display: flex; flex: 0 0 auto; gap: 8px; margin-left: auto; }
-.filter-actions :deep(.kb-button + .kb-button) { margin-left: 0; }
-.unit-list-wrap { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--kb-line); border-radius: 0 0 10px 10px; background: #fff; }
-.unit-list-head, .unit-summary { display: grid; grid-template-columns: 48px minmax(190px, 2fr) 120px minmax(125px, 1fr) 120px 130px 150px 190px; gap: 12px; align-items: center; min-width: 1200px; padding: 12px 16px; text-align: left; }
-.unit-list-head { position: sticky; top: 0; z-index: 1; background: #f5f8fc; color: #50617a; font-size: 12px; font-weight: 600; }
-.unit-row + .unit-row { border-top: 1px solid #edf1f6; }
-.unit-summary { min-height: 66px; color: #263b59; font-size: 13px; cursor: pointer; }
-.unit-row:hover .unit-summary { background: #f8fbff; }
-.unit-expand { display: grid; justify-self: center; width: 26px; height: 26px; place-items: center; padding: 0; border: 0; border-radius: 5px; background: transparent; color: #7b8798; cursor: pointer; }
-.unit-expand:hover { background: #eef3ff; color: #2455c8; }
-.unit-expand::before { width: 7px; height: 7px; border-right: 1.5px solid currentcolor; border-bottom: 1.5px solid currentcolor; content: ""; transform: rotate(-45deg); transition: transform 0.2s; }
-.unit-expand--open::before { transform: rotate(45deg); }
-.unit-title { overflow: hidden; padding: 0; border: 0; background: none; color: #254876; font-size: 13px; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.unit-title:hover { color: #2455c8; text-decoration: underline; }
-.unit-level { color: #425570; }
-.unit-flow-status { justify-self: start; padding: 3px 8px; border-radius: 10px; background: #eef1f5; color: #56616f; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.unit-flow-status[data-tone="review"] { background: #fff4e5; color: #9a3412; }
-.unit-flow-status[data-tone="expert"] { background: #f3eefb; color: #5b2e9c; }
-.unit-flow-status[data-tone="verify"] { background: #e6f4f1; color: #0f5c44; }
-.unit-flow-status[data-tone="share"] { background: #edf3ff; color: #2455c8; }
-.unit-flow-status[data-tone="approved"] { background: #e7f6ec; color: #1b6b36; }
-.unit-summary .unit-actions { align-items: center; flex-wrap: nowrap; gap: 8px; white-space: nowrap; }
-.unit-detail { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 8px 18px; padding: 16px 20px; border-top: 1px solid #e6edf5; background: #fbfcff; }
-.unit-pagination { flex: 0 0 auto; justify-content: flex-end; min-height: 46px; padding-top: 10px; }
+.units-tab-layout { --kb: #2F6FE4; --kbd: #2459C7; display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+/* 标题栏：标题居左，操作按钮（因素图谱 / 新增知识）靠右，同一行。 */
+.module-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.module-heading h2 { margin: 0; }
+.heading-actions, .kb-filter-actions { display: flex; align-items: center; gap: 10px; }
+.heading-actions :deep(.kb-button + .kb-button), .kb-filter-actions :deep(.kb-button + .kb-button) { margin-left: 0; }
 
-.unit-main,
-.unit-side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.unit-side { gap: 8px; }
+/* 区块标题 */
+.kb-sec { margin-bottom: 12px; }
+.kb-sec--list { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.kb-sec-hd { display: flex; align-items: center; margin-bottom: 8px; }
+.kb-sec-hd .t { position: relative; padding-left: 9px; font-size: 14px; font-weight: 700; color: #172b4d; }
+.kb-sec-hd .t::before { content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 3px; height: 13px; background: var(--kb); border-radius: 2px; }
 
-.unit-type,
-.unit-source,
-.unit-library { display: inline-block; justify-self: start; max-width: 100%; overflow: hidden; border-radius: 6px; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+/* 知识概览：7 列等分撑满整行（≤1360px 4 列 / ≤820px 2 列），卡片内 icon 左、meta 右，与原型一致 */
+.kb-stats { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; }
+.typecard { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 76px; padding: 11px 12px; border: 1px solid var(--kb-line); border-radius: 10px; background: #fff; cursor: pointer; }
+.typecard:hover { background: #F2F7FF; }
+.typecard.on { background: #E8F1FE; border-color: #B6D2F7; }
+.typecard.on .tc-icon { background: #2F6FE4; color: #fff; }
+.typecard.on .tc-label { color: #2F6FE4; }
+.typecard.on .tc-val b { color: #2459C7; }
+.tc-icon { flex: 0 0 auto; display: inline-flex; width: 40px; height: 40px; align-items: center; justify-content: center; border-radius: 10px; background: #E8F1FE; color: #2F6FE4; font-size: 20px; }
+.tc-meta { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.tc-label { font-size: 11px; font-weight: 600; color: #56616f; line-height: 1.3; text-align: right; }
+.tc-val { display: flex; align-items: baseline; gap: 4px; }
+.tc-val b { color: #17212e; font-weight: 700; font-size: 24px; line-height: 1; }
+.tc-val i { font-style: normal; font-size: 11px; color: #A0A9B6; }
+@media (max-width: 900px) { .kb-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .kb-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* 筛选条：库房 / 知识状态 / 知识来源 + 右侧关键词 */
+.kb-filter { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--kb-line); border-radius: 10px; background: #fff; }
+.kb-fl { font-size: 12px; color: #56616f; }
+.kb-filter-select { width: 220px; }
+.kb-filter-spacer { flex: 1; }
+.kb-filter-keyword { width: 220px; }
+
+/* 知识列表：卡片，右侧 132px 操作列，与原型一致 */
+.kb-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
+.kb-list::-webkit-scrollbar { width: 6px; }
+.kb-list::-webkit-scrollbar-thumb { border-radius: 6px; background: #c4cad3; }
+.kb-unit { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 132px; gap: 10px 18px; padding: 14px 16px 12px; border: 1px solid var(--kb-line); border-radius: 12px; background: #fff; }
+.kb-ribbon { position: absolute; right: 0; top: 0; padding: 2px 10px 2px 8px; border-radius: 0 12px 0 8px; color: #fff; font-size: 12px; font-weight: 700; }
+.kb-ribbon::before { content: ""; position: absolute; left: -8px; top: 0; width: 8px; height: 8px; background: var(--fold); }
+.kb-uhead { grid-column: 1; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding-right: 80px; }
+.kb-utitle { color: var(--kb); font-size: 15px; font-weight: 700; }
+.kb-umain { grid-column: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.kb-ucontent { margin: 0; color: #17212e; font-size: 13px; line-height: 1.7; white-space: pre-line; }
+.kb-ubody { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; min-width: 0; padding: 10px 12px; border: 1px solid #EEF2F7; border-radius: 8px; background: #F7F9FC; }
+.kb-ufield { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 12px; align-items: start; min-width: 0; font-size: 12px; line-height: 1.7; }
+.kb-ufield--full { grid-column: 1 / -1; }
+.kb-ufk { color: #8A94A3; text-align: justify; text-align-last: justify; }
+.kb-ufv { min-width: 0; color: #3A4655; overflow-wrap: anywhere; }
+.kb-ureturn { grid-column: 1 / -1; color: #9a3412; font-size: 12px; font-weight: 600; }
+.kb-ulock { padding: 8px 10px; border-radius: 8px; background: #f4f6f9; color: #56616f; font-size: 13px; }
+.kb-lock-btn { margin-left: 6px; }
+.kb-uacts { grid-column: 2; grid-row: 1 / span 2; display: flex; flex-direction: column; gap: 8px; justify-content: flex-start; border-left: 1px dashed var(--kb-line); padding-left: 12px; }
+.kb-ucites { font-size: 12px; color: #56616f; }
+.kb-ucites b { color: var(--kb); font-weight: 700; }
+.kb-uflow { grid-column: 1 / -1; display: flex; align-items: center; gap: 2px; flex-wrap: wrap; margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--kb-line); font-size: 11.5px; }
+.kb-uflow-label { margin-right: 6px; color: #56616f; }
+.kb-log-toggle { margin-left: auto; padding: 0; color: var(--kb); font-size: 12px; font-weight: 400; white-space: nowrap; }
+
+/* 通用标签：类型 / 来源 / 库房，色值与原型完全一致 */
+.unit-type, .unit-source, .unit-library { flex: 0 0 auto; display: inline-block; max-width: 100%; overflow: hidden; border-radius: 6px; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .unit-type { padding: 2px 8px; font-weight: 700; }
-.unit-type[data-type="事实结论"] { background: #e8eef9; color: #163b94; }
-.unit-type[data-type="因素机理"] { background: #fff1e6; color: #9a3412; }
-.unit-type[data-type="分析方法"] { background: #eaf5f1; color: #0f5c44; }
-.unit-type[data-type="问答对"] { background: #f3eefb; color: #5b2e9c; }
-.unit-type[data-type="研判案例"] { background: #fdecec; color: #a11b1b; }
-.unit-source { padding: 1px 6px; background: #eef1f5; color: #3a4655; }
-.unit-source[data-source="人工录入"] { background: #e6f4f1; color: #0f5c44; }
-.unit-source[data-source="流程沉淀"] { background: #f3eefb; color: #5b2e9c; }
-.unit-library { padding: 1px 8px; background: #eef1f5; color: #56616f; }
-.unit-library[data-tone="pending"] { background: #fff4e5; color: #9a3412; }
-.unit-library[data-tone="shared"] { background: #14325e; color: #fff; }
-.unit-library[data-tone="mine"] { background: #e6f4f1; color: #0f5c44; }
-.unit-content { margin: 0; color: #17212e; font-size: 13px; line-height: 1.7; white-space: pre-line; }
-.unit-meta { color: #56616f; font-size: 12px; line-height: 1.6; }
-.unit-usage { color: #3b3f9e; font-size: 12px; line-height: 1.6; }
-.unit-locked { padding: 8px 10px; border-radius: 8px; background: #f4f6f9; color: #56616f; font-size: 13px; }
-.unit-locked :deep(.kb-button) { margin-left: 6px; }
+.unit-type[data-type="事实结论"] { background: #E4F2EB; color: #0A5B46; }
+.unit-type[data-type="因素机理"] { background: #FFF1E6; color: #9A3412; }
+.unit-type[data-type="分析方法"] { background: #EAF5F1; color: #0F5C44; }
+.unit-type[data-type="流程知识"] { background: #E8F1FE; color: #2F6FE4; }
+.unit-type[data-type="问答对"] { background: #E6F6F1; color: #1B9E84; }
+.unit-type[data-type="研判案例"] { background: #FDECEC; color: #A11B1B; }
+.unit-source { padding: 1px 8px; }
+.unit-library { padding: 1px 8px; background: #EEF1F5; color: #56616f; }
+.unit-library[data-tone="pending"] { background: #FFF4E5; color: #9A3412; }
+.unit-library[data-tone="shared"] { background: #0F5138; color: #fff; }
+.unit-library[data-tone="mine"] { background: #E6F4F1; color: #0F5C44; }
 
-.unit-quality { display: flex; gap: 4px; }
-.unit-quality span { flex: 1; padding: 3px 0; border-radius: 4px; background: #f4f6f9; color: #a0a9b6; font-size: 11px; text-align: center; white-space: nowrap; }
-.unit-quality[data-level="0"] .complete { background: #eef1f5; color: #3a4655; font-weight: 600; }
-.unit-quality[data-level="1"] .complete { background: #e8eef9; color: #163b94; font-weight: 600; }
-.unit-quality[data-level="2"] .complete { background: #fff4e5; color: #9a3412; font-weight: 600; }
-.unit-quality[data-level="3"] .complete { background: #e7f6ec; color: #1b6b36; font-weight: 600; }
-.unit-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.unit-actions :deep(.kb-button + .kb-button) { margin-left: 0; }
-.unit-flow .unit-log-toggle { margin-left: auto; padding: 0; color: #2455c8; font-size: 12px; font-weight: 400; white-space: nowrap; }
+/* 流转步骤色值，与原型一致 */
+.unit-flow-step { padding: 2px 8px; border-radius: 10px; background: #F4F6F9; color: #A0A9B6; white-space: nowrap; }
+.unit-flow-step[data-state="done"] { background: #EEF1F5; color: #3A4655; }
+.unit-flow-step[data-state="current"] { background: #0E7A5E; color: #fff; font-weight: 600; }
+.unit-flow-arrow { margin: 0 2px; color: #A0A9B6; }
 
-.unit-flow {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex-wrap: wrap;
-  margin-top: 4px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--kb-line);
-  font-size: 11.5px;
-}
-.unit-flow-label { margin-right: 6px; color: #56616f; }
-.unit-return { color: #9a3412; font-size: 12px; font-weight: 600; }
-.province-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 4px; }
-.province-choices :deep(.kb-checkbox) { margin-right: 0; }
-.selected-provinces { color: #2455c8; font-size: 12px; font-weight: 600; }
-.unit-flow-step { padding: 2px 8px; border-radius: 10px; background: #f4f6f9; color: #a0a9b6; white-space: nowrap; }
-.unit-flow-step[data-state="done"] { background: #e7f6ec; color: #1b6b36; }
-.unit-flow-step[data-state="current"] { background: #1f4fc4; color: #fff; font-weight: 600; }
-.unit-flow-arrow { margin: 0 2px; color: #a0a9b6; }
+.unit-pagination { flex: 0 0 auto; justify-content: flex-end; min-height: 46px; padding-top: 10px; }
 
 .unit-log {
   grid-column: 1 / -1;
   padding: 10px 14px;
   border-radius: 8px;
-  background: #f6f8fc;
+  background: #F6F8FC;
   color: #425570;
   font-size: 12.5px;
   > div { display: grid; grid-template-columns: 90px 140px 120px 1fr; gap: 12px; padding: 4px 0; }
 }
+.province-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 4px; }
+.province-choices :deep(.kb-checkbox) { margin-right: 0; }
+.selected-provinces { color: #2455c8; font-size: 12px; font-weight: 600; }
 
 :global(.share-dialog) {
   display: flex;
@@ -477,6 +508,7 @@ watch(() => props.selectedId, id => { void revealSelected(id) })
 }
 
 @media (max-width: 900px) {
+  .knowledge-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filter-fields { width: 100%; }
   .filter-field { flex: 1 1 220px; }
   .filter-field :deep(.kb-select), .filter-field :deep(.kb-input) { flex: 1; width: auto; }

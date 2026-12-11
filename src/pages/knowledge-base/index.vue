@@ -97,8 +97,7 @@ refreshOverview()
     <el-card shadow="never" class="tabs-card">
       <el-tabs v-model="activeTab" class="business-tabs" :class="{ 'fixed-list-active': ['units', 'documents', 'todos'].includes(activeTab) }" @tab-change="tab => switchTab(String(tab))">
         <el-tab-pane label="智能问答" name="qa" lazy>
-          <div v-if="useMock" class="tab-placeholder">暂未开发</div>
-          <QaTab v-else-if="activeTab === 'qa'" :key="role" :role="role" @changed="refreshOverview" />
+          <QaTab v-if="activeTab === 'qa'" :key="role" :role="role" @changed="refreshOverview" />
         </el-tab-pane>
         <el-tab-pane label="知识" name="units" lazy>
           <UnitsTab v-if="activeTab === 'units'" :key="role" :role="role" :selected-id="selectedUnitId" :share-requested="shareRequested" @share-opened="shareRequested = false" @changed="refreshOverview" @open-todos="switchTab('todos')" />
@@ -185,11 +184,16 @@ refreshOverview()
   }
 
   .tabs-card {
+    padding: 0;
     flex: 1;
     overflow: hidden;
     border-color: var(--kb-line);
     border-radius: 14px;
     box-shadow: 0 3px 16px rgb(23 43 77 / 4%);
+  }
+
+  .tabs-card:has(.qa-bg) {
+    background: linear-gradient(180deg, #fff 0%, #f2f8ff 55%, #dceaff 100%);
   }
 
   .tabs-card :deep(.kb-card__body),
@@ -200,7 +204,7 @@ refreshOverview()
   .tabs-card :deep(.kb-card__body) {
     display: flex;
     flex-direction: column;
-    padding: 18px 24px 24px;
+    padding: 8px 14px 14px;
   }
 
   .business-tabs {

@@ -9,6 +9,7 @@ const emit = defineEmits<{ changed: [] }>()
 
 const question = ref("")
 const samples = ref<string[]>([])
+const visibleSamples = ref<string[]>([])
 const answer = ref<QaResult>()
 // 问答结果分为相似答案、生成回答和无匹配，后续操作依类型展示。
 const busy = ref(false)
@@ -42,7 +43,7 @@ const recipientOptions = computed(() => [...new Set([...baseRecipients, ...selec
 const delegationRecipients = computed(() => selectedRecipients.value.map(name => ({ name, role: name.includes("泉州") ? "qz" as RoleCode : name.includes("陈工") && name.includes("福建") ? "fj" as RoleCode : "ex" as RoleCode })))
 const supplementText = ref("")
 const followQuestion = ref("")
-const follows = ref<{ question: string, content: string }[]>([])
+const follows = ref<{ question: string, content: string, selected: "original" | "follow" }[]>([])
 const followEditingIndex = ref(-1)
 const followDraft = ref("")
 const followDoneIndex = ref(-1)
@@ -51,9 +52,14 @@ const steps = ["提问", "匹配已有答案", "业务确认 / 补充", "入库�
 const stepIndex = computed(() => !answer.value ? -1 : answer.value.kind === "similar" && done.value ? 5 : 2)
 const followMode = computed(() => answer.value?.kind === "similar" && answer.value.matchedUnit?.id === "Q2")
 
+function shuffleSamples() {
+  visibleSamples.value = [...samples.value].sort(() => Math.random() - 0.5).slice(0, 4)
+}
+
 getSampleQuestions().then(({ data }) => {
   samples.value = data.items
   question.value = data.items[0] || ""
+  shuffleSamples()
 })
 
 async function ask(text = question.value) {
@@ -93,15 +99,15 @@ function resetQuestion() {
   notice.value = ""
 }
 
-async function act(action: QaActionInput["action"], content?: string, unitId?: string, index = -1) {
+async function act(action: QaActionInput["action"], content?: string, unitId?: string, index = -1, questionOverride?: string) {
   // 采用、修订、确认、反馈与分派共用问答动作接口；有数据变更时通知父页。
   if (!answer.value) return false
   const labels = { adopt: "采用已有答案", revise: "保存新版本并采用", confirm: "确认入库", good: "提交有帮助反馈", bad: "提交核查反馈", evaluate: "加入问答评测集", delegate: "发给所选人员补充" }
-  if (!await confirmAction(labels[action], answer.value.question)) return false
+  if (!await confirmAction(labels[action], questionOverride || answer.value.question)) return false
   try {
     await runQaAction({
       role: props.role,
-      question: answer.value.question,
+      question: questionOverride || answer.value.question,
       action,
       unitId: unitId || answer.value.matchedUnit?.id || answer.value.references[0]?.id,
       content: action === "revise" || action === "confirm" ? content ?? answerText.value : action === "delegate" ? supplementText.value : undefined,
@@ -156,12 +162,14 @@ function askFollow() {
   if (!followQuestion.value.trim() || answer.value?.matchedUnit?.id !== "Q2") return
   const base = follows.value.at(-1)?.content || answer.value.matchedUnit.content
   const addition = /3\s*月|三月/.test(followQuestion.value) ? "今年 3 月福建空调负荷占比约 34%，气温每升高 1℃ 居民用电 +4.2%。" : "可结合本地气温弹性细化，福建每升高 1℃ 居民用电 +4.2%。"
-  follows.value.push({ question: followQuestion.value.trim(), content: `${base}\n${addition}` })
+  follows.value.push({ question: followQuestion.value.trim(), content: `${base}\n${addition}`, selected: "follow" })
   followQuestion.value = ""
 }
 
-async function actFollow(action: "adopt" | "revise", index: number) {
-  if (!await act(action, action === "revise" ? followDraft.value : undefined, answer.value?.matchedUnit?.id)) return
+async function actFollow(action: "confirm" | "revise", index: number) {
+  const follow = follows.value[index]
+  const selectedQuestion = follow.selected === "original" ? answer.value?.question || follow.question : follow.question
+  if (!await act(action, action === "revise" ? followDraft.value : follow.content, answer.value?.matchedUnit?.id, index, selectedQuestion)) return
   if (action === "revise") follows.value[index].content = followDraft.value
   followEditingIndex.value = -1
   followDoneIndex.value = index
@@ -212,17 +220,24 @@ async function requestKnowledgeAccess(unit: UnitView) {
 
 <template>
   <!-- 提问、答案校核、专家补充和追问按回答类型逐步显示。 -->
-  <div class="qa-page">
-    <section class="kb-card qa-query">
+  <div class="qa-page qa-bg" :class="{ asked: answer }">
+    <div v-if="!answer" class="qa-hero">请问，您有什么问题？</div>
+    <section class="qa-search">
       <div class="qa-query-row">
-        <el-input v-if="followMode" v-model="followQuestion" placeholder="输入追问，例如：今年3月份相关数据是多少？" @keyup.enter="askFollow" />
-        <el-input v-else v-model="question" placeholder="请输入业务问题" @keyup.enter="ask()" />
-        <el-button type="primary" :loading="busy" @click="followMode ? askFollow() : ask()">提问</el-button>
-        <el-button v-if="answer" @click="resetQuestion">重新提问</el-button>
+        <label class="qa-inputbox">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></svg>
+          <el-input v-if="followMode" v-model="followQuestion" placeholder="输入追问，例如：今年3月份相关数据是多少？" @keyup.enter="askFollow" />
+          <el-input v-else v-model="question" placeholder="请输入业务问题" @keyup.enter="ask()" />
+        </label>
+        <el-button class="qa-go" type="primary" :loading="busy" @click="followMode ? askFollow() : ask()">提问</el-button>
+        <el-button v-if="answer" class="qa-reask" @click="resetQuestion">重新提问</el-button>
       </div>
       <div class="qa-steps"><template v-for="(step, index) in steps" :key="step"><span :class="{ done: index < stepIndex, current: index === stepIndex }">{{ step }}</span><b v-if="index < steps.length - 1">→</b></template></div>
     </section>
-    <div v-if="!answer" class="kb-tags sample-questions"><el-button v-for="sample in samples" :key="sample" size="small" @click="ask(sample)">{{ sample }}</el-button></div>
+    <template v-if="!answer">
+      <div class="qa-rec-title"><span class="qa-rec-label">热点问题</span><button class="qa-shuffle" type="button" @click="shuffleSamples">↻ 换一换</button></div>
+      <div class="qa-rec-list"><button v-for="sample in visibleSamples" :key="sample" class="qa-sample" type="button" @click="ask(sample)">{{ sample }}</button></div>
+    </template>
 
     <div v-if="answer" class="kb-list answer-area">
 
@@ -248,7 +263,7 @@ async function requestKnowledgeAccess(unit: UnitView) {
           <el-button @click="skipKnowledge(index)">不适用</el-button>
         </div>
         <span v-else-if="doneIndex === index" class="kb-done">{{ done }}</span>
-      </div><div v-for="(follow, index) in follows" :key="index" class="kb-card follow-card"><div class="kb-card-head"><el-tag>追问</el-tag><strong>问题：{{ answer.matchedUnit?.title }}</strong></div><div class="follow-question">追问：{{ follow.question }}</div><el-input v-if="followEditingIndex === index" v-model="followDraft" type="textarea" :rows="4" /><p v-else class="kb-pre">{{ follow.content }}</p><div v-if="followDoneIndex !== index" class="kb-actions"><template v-if="followEditingIndex === index"><el-button type="primary" :disabled="!followDraft.trim()" @click="actFollow('revise', index)">保存新版本并采用</el-button><el-button @click="followEditingIndex = -1">取消</el-button></template><template v-else><el-button type="primary" @click="actFollow('adopt', index)">适用，直接采用</el-button><el-button @click="followEditingIndex = index; followDraft = follow.content">需要修改后采用</el-button><el-button @click="rejectSimilar">不适用</el-button></template></div><span v-else class="kb-done">{{ done }}</span></div></div>
+      </div><div v-for="(follow, index) in follows" :key="index" class="kb-card follow-card"><div class="kb-card-head"><el-tag>追问</el-tag><strong>问题：{{ answer.matchedUnit?.title }}</strong></div><div class="follow-question">追问：{{ follow.question }}</div><el-radio-group v-if="followDoneIndex !== index" v-model="follow.selected" class="follow-choice"><el-radio value="original">采用原问题：{{ answer.question }}</el-radio><el-radio value="follow">采用追问：{{ follow.question }}</el-radio></el-radio-group><el-input v-if="followEditingIndex === index" v-model="followDraft" type="textarea" :rows="4" /><p v-else class="kb-pre">{{ follow.content }}</p><div v-if="followDoneIndex !== index" class="kb-actions"><template v-if="followEditingIndex === index"><el-button type="primary" :disabled="!followDraft.trim()" @click="actFollow('revise', index)">修改回答</el-button><el-button @click="followEditingIndex = -1">取消</el-button></template><template v-else><el-button type="primary" @click="actFollow('confirm', index)">生成问答对</el-button><el-button @click="followEditingIndex = index; followDraft = follow.content">需要修改后采用</el-button><el-button @click="rejectSimilar">不适用</el-button></template></div><span v-else class="kb-done">{{ done }}</span></div></div>
 
       <div v-if="answer.kind === 'generated' && answer.answer && !assignVisible" class="qa-columns">
         <section class="kb-card generated-panel">
@@ -285,17 +300,43 @@ async function requestKnowledgeAccess(unit: UnitView) {
 
 <style lang="scss" scoped>
 .qa-page { color: var(--kb-ink); }
-.qa-query { padding: 16px 18px; }
-.qa-query-row { display: flex; gap: 8px; flex-wrap: wrap; }
-.qa-query-row :deep(.kb-input) { flex: 1 1 360px; }
-.qa-query-row :deep(.kb-button) { margin: 0; }
-.qa-steps { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 10px; font-size: 12px; }
+.qa-bg { position: relative; display: flex; flex-direction: column; min-height: 100%; margin: -18px 0 -14px; padding: 40px 20px 40px; overflow: hidden; background: transparent; }
+.qa-bg::before, .qa-bg::after { content: ""; position: absolute; pointer-events: none; border-radius: 50%; filter: blur(28px); }
+.qa-bg::before { left: -12%; top: 20%; width: 70%; height: 42%; background: rgb(255 255 255 / 50%); transform: rotate(-16deg); }
+.qa-bg::after { right: -10%; bottom: -12%; width: 58%; height: 42%; background: rgb(191 219 254 / 22%); filter: blur(34px); }
+.qa-bg > * { position: relative; z-index: 1; }
+.qa-hero { margin: 4px 0 44px; color: #1e3a5f; font-size: 23px; font-weight: 700; letter-spacing: .5px; text-align: center; }
+.qa-search { display: flex; flex-direction: column; gap: 10px; width: 75%; min-width: 560px; box-sizing: border-box; margin: 0 auto; padding: 12px 16px 14px; border: 1px solid rgb(255 255 255 / 90%); border-radius: 14px; background: rgb(255 255 255 / 94%); box-shadow: 0 8px 24px rgb(58 104 165 / 7%); }
+.qa-query-row { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; }
+.qa-inputbox { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; height: 44px; box-sizing: border-box; padding: 0 14px; border: 1px solid #e5edf9; border-radius: 9px; background: #f6f9fe; }
+.qa-inputbox svg { width: 16px; height: 16px; flex: none; color: #94a3b8; }
+.qa-inputbox :deep(.kb-input), .qa-inputbox :deep(.kb-input__wrapper) { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; box-shadow: none; background: transparent; }
+.qa-inputbox :deep(.kb-input__inner) { height: 100%; color: #17212E; font-size: 14px; }
+.qa-inputbox :deep(.kb-input__inner::placeholder) { color: #98A6B8; }
+.qa-go { height: 44px; padding: 0 22px; border: 0; border-radius: 9px; background: linear-gradient(135deg, #2f6fe4 0%, #3d95f2 100%); box-shadow: 0 3px 10px rgb(47 111 228 / 16%); font-size: 14px; font-weight: 600; }
+.qa-reask { height: 44px; padding: 0 16px; border: 1px solid #d9e5f5; border-radius: 9px; background: rgb(255 255 255 / 80%); color: #42629a; font-size: 13px; }
+.qa-steps { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding-top: 2px; color: #56616f; font-size: 12px; }
 .qa-steps span { padding: 2px 10px; border-radius: 10px; background: #f4f6f9; color: #56616f; }
 .qa-steps span.done { background: #e7f6ec; color: #1b6b36; }
 .qa-steps span.current { background: #1f4fc4; color: #fff; font-weight: 600; }
 .qa-steps b { color: #a0a9b6; font-weight: 400; }
-.sample-questions { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 12px; }
-.sample-questions :deep(.kb-button) { margin: 0; }
+.qa-rec-title { display: flex; align-items: center; gap: 10px; width: 75%; min-width: 560px; box-sizing: border-box; margin: 22px auto 8px; }
+.qa-rec-label { color: #1f2d3d; font-size: 17px; font-weight: 700; }
+.qa-shuffle { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border: 0; background: transparent; color: #4a90e2; cursor: pointer; font: inherit; font-size: 12px; }
+.qa-rec-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 28px; width: 75%; min-width: 560px; box-sizing: border-box; margin: 0 auto; }
+.qa-sample { all: unset; display: flex; min-width: 0; align-items: center; gap: 8px; box-sizing: border-box; padding: 5px 0; color: #4b5563; cursor: pointer; font: inherit; font-size: 13px; }
+.qa-sample::before { content: ""; width: 4px; height: 4px; flex: none; border-radius: 50%; background: #94a3b8; }
+.qa-sample:hover { color: #2563eb; }
+.qa-bg.asked { padding-top: 40px; }
+.qa-bg.asked .qa-search { width: 100%; min-width: 0; margin-bottom: 20px; }
+.qa-bg.asked .answer-area { overflow-y: auto; }
+@media (max-width: 820px) {
+  .qa-bg { margin: -12px 0 -18px; padding-right: 14px; padding-left: 14px; }
+  .qa-search, .qa-rec-title, .qa-rec-list { width: 100%; min-width: 0; }
+  .qa-query-row { flex-wrap: wrap; }
+  .qa-inputbox { flex-basis: 100%; }
+  .qa-rec-list { grid-template-columns: 1fr; }
+}
 .answer-area { margin-top: 16px; }
 .similar-heading { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .similar-heading h3 { margin: 0; font-size: 16px; }

@@ -49,6 +49,13 @@ const fields: Partial<Record<UnitTypeCode, { label: string, placeholder?: string
     { label: "证据", multiline: true },
     { label: "数据" },
     { label: "出处" }
+  ],
+  process: [
+    { label: "流程名称" },
+    { label: "适用范围", placeholder: "如 月度运行分析 · 省级" },
+    { label: "前置条件", multiline: true },
+    { label: "执行步骤（每行一步）", multiline: true },
+    { label: "产出与出处", multiline: true }
   ]
 }
 
@@ -57,6 +64,7 @@ const hints: Partial<Record<UnitTypeCode, string>> = {
   method: "一类问题怎么分析。写成步骤，按场景调用。",
   qa: "领导常问的问题和标准回答。入库后进入问题库和评测集。",
   case: "按“现象—原因—证据—数据”四段写，会商时作为相似案例推送。",
+  process: "把可复用的业务流程拆成前置条件、执行步骤和产出，便于后续调用。",
   mechanism: "按“场景 → 因素 → 指标 → 作用关系”结构化录入。"
 }
 

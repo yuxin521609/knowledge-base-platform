@@ -1,10 +1,10 @@
 import type { QualityLevel, UnitAction, UnitFilterOptions } from "./types"
 
-export const knowledgeTypes = ["事实结论", "因素机理", "分析方法", "问答对", "研判案例"] as const
+export const knowledgeTypes = ["事实结论", "因素机理", "分析方法", "问答对", "研判案例", "流程知识"] as const
 export const qualityLabels = ["草稿", "本单位认可", "专家认证", "后验验证"] as const
 
 export const unitFilterOptions: UnitFilterOptions = {
-  unitType: [{ code: "all", label: "全部", storedValue: "all" }, ...knowledgeTypes.map((label, index) => ({ code: ["fact", "mechanism", "method", "qa", "case"][index], label, storedValue: label }))],
+  unitType: [{ code: "all", label: "全部", storedValue: "all" }, ...knowledgeTypes.map((label, index) => ({ code: ["fact", "mechanism", "method", "qa", "case", "process"][index], label, storedValue: label }))],
   libraryScope: [{ code: "all", label: "全部", storedValue: "all" }, { code: "pub", label: "通用库", storedValue: "pub" }, { code: "mine", label: "本省库", storedValue: "mine" }, { code: "other", label: "他省库", storedValue: "other" }],
   qualityLevel: [{ code: "all", label: "全部", storedValue: "all" }, ...qualityLabels.map((label, index) => ({ code: String(index), label, storedValue: String(index) }))],
   unitSource: [{ code: "all", label: "全部", storedValue: "all" }, { code: "extracted", label: "文档抽取", storedValue: "文档抽取" }, { code: "manual", label: "人工录入", storedValue: "人工录入" }, { code: "workflow", label: "流程沉淀", storedValue: "流程沉淀" }],

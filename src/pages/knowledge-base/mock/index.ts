@@ -1,5 +1,6 @@
 import type { Candidate, DocumentFilters, DocumentView, Factor, KnowledgeDocument, KnowledgeType, KnowledgeUnit, LibrarySummary, OperationsData, QaAnswer, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitAction, UnitFilters, UnitView, UploadDocumentInput } from "../types"
 import { flowStatus } from "../flow"
+import { knowledgeSource, knowledgeStatus } from "../presentation"
 import rules from "./rules.json"
 import seed from "./seed.json"
 
@@ -173,6 +174,7 @@ function viewUnit(unit: KnowledgeUnit, role: RoleCode): UnitView {
     versions: isLocked ? undefined : structuredClone(unit.versions),
     log: isLocked ? [] : structuredClone(unit.log),
     locked: isLocked,
+    canAmend: !isLocked && role !== "ex" && role !== "hq" && unit.lib === roleInfo[role].lib && (!roleInfo[role].city || unit.city === roleInfo[role].city) && ["c0", "p", "g"].includes(unit.stage) && unit.lv >= 1 && !unit.returnReason && !unit.expertReviewPending && !db().expertQueue.includes(unit.id),
     accessStatus: accessStatus || "none",
     actions: actionsFor(unit, role)
   }
@@ -272,6 +274,8 @@ export function getKnowledgeUnitsApi(filters: UnitFilters) {
   const own = roleInfo[filters.role]
   const units = db().units.filter(unit => {
     if (!visible(unit, filters.role)) return false
+    if (filters.knowledgeStatus && filters.knowledgeStatus !== "all" && knowledgeStatus(unit) !== filters.knowledgeStatus) return false
+    if (filters.knowledgeSource && filters.knowledgeSource !== "all" && knowledgeSource(unit) !== filters.knowledgeSource) return false
     if (filters.lib === "pub" && unit.lib !== "通用库") return false
     if (filters.lib === "mine" && unit.lib !== own.lib) return false
     if (filters.lib === "other" && (unit.lib === "通用库" || unit.lib === own.lib)) return false
@@ -318,9 +322,25 @@ export function createKnowledgeUnitApi(input: { role: RoleCode, type: KnowledgeT
   return result(viewUnit(unit, input.role))
 }
 
-export function runKnowledgeActionApi(input: { id: string, role: RoleCode, action: UnitAction, reason?: string, shareScope?: string, experts?: string[] }) {
+export function runKnowledgeActionApi(input: { id: string, role: RoleCode, action: UnitAction | "amend", reason?: string, shareScope?: string, experts?: string[] }) {
   // 统一处理知识流转、等级变化、授权申请和审计日志。
   const unit = requireUnit(input.id)
+  if (input.action === "amend") {
+    if (!viewUnit(unit, input.role).canAmend) throw new Error("无权修改该知识或当前状态不可修改")
+    if (!input.reason?.trim()) throw new Error("修改内容不能为空")
+    unit.versions ||= []
+    unit.versions.push({ version: unit.version || 1, content: unit.content, at: today() })
+    unit.version = (unit.version || 1) + 1
+    unit.content = input.reason.trim()
+    unit.lv = 1
+    unit.stage = unit.city ? "c0" : unit.lib === "通用库" ? "g" : "p"
+    unit.expertReviewPending = false
+    unit.shareScope = ""
+    unit.hit = "—"
+    unit.log.push([today(), roleInfo[input.role].name, "修改后重新提交审核", "保留旧版本，按新建流程重新审核"])
+    save()
+    return result(viewUnit(unit, input.role))
+  }
   if (!visible(unit, input.role) || !actionsFor(unit, input.role).includes(input.action)) throw new Error("当前角色或状态不允许此操作")
   const own = roleInfo[input.role]
   if (["reject-city", "reject-share", "certify", "reject-expert", "return-expert", "verify"].includes(input.action) && !input.reason?.trim()) throw new Error("请填写处理意见或验证结果")
@@ -373,6 +393,13 @@ export function runKnowledgeActionApi(input: { id: string, role: RoleCode, actio
   if (input.action !== "discard-city" && input.action !== "reject-draft") unit.log.push([today(), own.name, label[input.action], input.experts?.length ? `发送给 ${input.experts.join("、")} 专家认证` : input.reason || input.shareScope || ""])
   save()
   return result(viewUnit(unit, input.role))
+}
+
+export function getDocumentStatisticsApi(role: RoleCode) {
+  const own = roleInfo[role]
+  const docs = db().documents.filter(doc => role === "hq" || (role !== "ex" && doc.lib === own.lib))
+  const units = db().units.filter(unit => visible(unit, role) && !locked(unit, role) && docs.some(doc => unit.src.includes(doc.name)))
+  return result({ documents: docs.filter(doc => doc.source === "经验成果库").length, extracted: docs.reduce((sum, doc) => sum + doc.extractedCount, 0), citations: units.reduce((sum, unit) => sum + unit.cites, 0), byType: [...new Set(units.map(unit => unit.type))].map(type => ({ type, count: units.filter(unit => unit.type === type).length })) })
 }
 
 export function getDocumentsApi(filters: DocumentFilters) {
@@ -520,7 +547,13 @@ export function askQuestionApi(question: string, role: RoleCode) {
   // 根据原型样例关键词返回相似问答、生成回答或无匹配结果。
   const text = question.trim()
   if (!text) throw new Error("请输入问题")
-  const key = /关税/.test(text) ? "a2" : /农排|灌溉/.test(text) ? "a4" : /空调|度夏/.test(text) ? "a3" : /回落|增速|为什么/.test(text) ? "a1" : ""
+  const key = /关税/.test(text) ? "a2"
+    : /农排|灌溉/.test(text) ? "a4"
+    : /空调|度夏/.test(text) ? "a3"
+    : /高载能|限产/.test(text) ? "a5"
+    : /机井|提水|井灌/.test(text) ? "a6"
+    : /鞋服|复工|减产/.test(text) ? "a7"
+    : /回落|增速|为什么/.test(text) ? "a1" : ""
   const query = text.toLowerCase()
   const matches = db().units
     .filter(unit => visible(unit, role) && (unit.title.toLowerCase().includes(query) || (!locked(unit, role) && unit.content.toLowerCase().includes(query))))
@@ -530,7 +563,7 @@ export function askQuestionApi(question: string, role: RoleCode) {
   if (matches.length && !seed.questions.includes(text)) return result<QaResult>({ kind: "similar", question: text, matchedUnit: matches[0], matchedUnits: matches, references: [] })
   if (!key) return result<QaResult>({ kind: "none", question: text, references: [] })
   const answer = (seed.answers as unknown as Record<string, QaAnswer>)[key]
-  const matchedId = ({ a2: "Q1", a3: "Q2", a4: "Q3" } as Record<string, string>)[key]
+  const matchedId = ({ a2: "Q1", a3: "Q2", a4: "Q3", a5: "Q4", a6: "M3", a7: "Z1" } as Record<string, string>)[key]
   if (key === "a4" && !db().units.some(item => item.id === "Q3SIM76")) {
     db().units.push({ ...structuredClone(requireUnit("Q3")), id: "Q3SIM76", title: "赤峰农排用电提前开机是什么原因？", content: "标准回答：赤峰 4 月降水偏少、墒情低于 55% 的天数比常年多约 5 天，机井提前开机；赤峰复盘显示干旱年份灌溉持续约 9 天，高于规则默认 7 天。\n所用：农排开机规则、墒情站数据、赤峰 5 月复盘", cites: 1 })
     save()

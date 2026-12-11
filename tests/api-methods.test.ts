@@ -33,6 +33,7 @@ it("有参数的知识库请求使用 POST，筛选和分页放在请求体", as
     expect(configs.filter(config => config.method === "post")).toHaveLength(14)
     expect(configs.filter(config => config.method === "post").every(config => !config.params)).toBe(true)
     expect(configs.find(config => config.url === "knowledge/units/filter-options")?.method).toBe("get")
+    expect(configs.find(config => config.url === "knowledge/questions/samples/list-page")?.data).toMatchObject({ page: 2, pageSize: 20 })
     expect(configs.find(config => config.url === "knowledge/units/list-page")?.data).toMatchObject({ keyword: "测试02", page: 2 })
     expect(configs.find(config => config.url === "knowledge/documents/list-page")?.data).toMatchObject({ keyword: "测试02", page: 2 })
     expect(configs.find(config => config.url === "knowledge/operations/extensions/list-page")?.data).toMatchObject({ page: 2, status: "待处理" })
