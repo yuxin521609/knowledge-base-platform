@@ -266,6 +266,7 @@ export interface PermissionRole {
 
 export interface PermissionUser {
   id: string
+  username?: string
   name: string
   org: string
   role: string
