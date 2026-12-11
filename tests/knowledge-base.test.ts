@@ -1,6 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils"
 import { ElMessageBox } from "element-plus"
-import { afterEach, beforeAll, beforeEach, expect, it, test, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest"
 import { nextTick } from "vue"
 import { createMemoryHistory, createRouter } from "vue-router"
 
@@ -25,7 +25,7 @@ beforeAll(() => {
   sessionStorage.removeItem("knowledge-base-mock-sync-result")
 })
 
-it("Mock 模式保留五个 Tab，运营和问答可用", async () => {
+it("mock 模式保留五个 Tab，运营和问答可用", async () => {
   const { default: KnowledgeBase } = await import("../src/pages/knowledge-base/index.vue")
   const { default: QaTab } = await import("../src/pages/knowledge-base/components/QaTab.vue")
   const router = testRouter()
@@ -45,7 +45,21 @@ it("Mock 模式保留五个 Tab，运营和问答可用", async () => {
   wrapper.unmount()
 }, 30000)
 
-test("从新增知识进入经验成果库时保留来源筛选", async () => {
+it("热点问题随机展示 4 条，换一换不重新请求", async () => {
+  const api = await import("../src/pages/knowledge-base/api")
+  const { default: QaTab } = await import("../src/pages/knowledge-base/components/QaTab.vue")
+  const getSamples = vi.spyOn(api, "getSampleQuestions")
+  const wrapper = mount(QaTab, { props: { role: "fj" } })
+  await flushPromises()
+  expect(getSamples).toHaveBeenCalledTimes(1)
+  expect(wrapper.findAll(".qa-sample")).toHaveLength(4)
+  await wrapper.find(".qa-shuffle").trigger("click")
+  expect(getSamples).toHaveBeenCalledTimes(1)
+  expect(wrapper.findAll(".qa-sample")).toHaveLength(4)
+  wrapper.unmount()
+})
+
+it("从新增知识进入经验成果库时保留来源筛选", async () => {
   const { default: KnowledgeBase } = await import("../src/pages/knowledge-base/index.vue")
   const { default: DocumentsTab } = await import("../src/pages/knowledge-base/components/DocumentsTab.vue")
   const router = testRouter()
@@ -57,7 +71,7 @@ test("从新增知识进入经验成果库时保留来源筛选", async () => {
   wrapper.unmount()
 }, 15000)
 
-test("知识流转、跨省授权、文档抽取和问答引用共用同一份 Mock 数据", async () => {
+it("知识流转、跨省授权、文档抽取和问答引用共用同一份 Mock 数据", async () => {
   const mock = await import("../src/pages/knowledge-base/mock")
 
   const cityUnit = (await mock.getKnowledgeUnitApi("Z2", "qz")).data
@@ -128,7 +142,7 @@ test("知识流转、跨省授权、文档抽取和问答引用共用同一份 M
   expect((await mock.getKnowledgeUnitApi("Q4", "ex")).data.lv).toBe(2)
 })
 
-test("待办按钮按原型完成省级加急认证、专家反馈和总部试用", async () => {
+it("待办按钮按原型完成省级加急认证、专家反馈和总部试用", async () => {
   const mock = await import("../src/pages/knowledge-base/mock")
   const { default: TodosTab } = await import("../src/pages/knowledge-base/components/TodosTab.vue")
   const province = mount(TodosTab, { props: { role: "fj" }, attachTo: document.body })
@@ -190,7 +204,7 @@ test("待办按钮按原型完成省级加急认证、专家反馈和总部试�
   headquarters.unmount()
 }, 40000)
 
-test("知识列表展示详情和流转记录，新增知识进入独立页面", async () => {
+it("知识列表展示详情和流转记录，新增知识进入独立页面", async () => {
   const { default: UnitsTab } = await import("../src/pages/knowledge-base/components/UnitsTab.vue")
   const router = testRouter()
   await router.push("/knowledge-base")
@@ -225,7 +239,7 @@ test("知识列表展示详情和流转记录，新增知识进入独立页面",
   wrapper.unmount()
 }, 15000)
 
-test("知识下拉筛选按知识来源和知识状态缩小列表，重置恢复", async () => {
+it("知识下拉筛选按知识来源和知识状态缩小列表，重置恢复", async () => {
   const { default: UnitsTab } = await import("../src/pages/knowledge-base/components/UnitsTab.vue")
   const router = testRouter()
   await router.push("/knowledge-base")
@@ -250,7 +264,7 @@ test("知识下拉筛选按知识来源和知识状态缩小列表，重置恢�
   wrapper.unmount()
 }, 15000)
 
-test("独立新增知识页面按类型录入并保存", async () => {
+it("独立新增知识页面按类型录入并保存", async () => {
   const { default: NewKnowledge } = await import("../src/pages/knowledge-base/new.vue")
   const mock = await import("../src/pages/knowledge-base/mock")
   const router = testRouter()
@@ -273,7 +287,7 @@ test("独立新增知识页面按类型录入并保存", async () => {
   wrapper.unmount()
 }, 15000)
 
-test("其他模块可直接跳转到指定知识类型的录入表单", async () => {
+it("其他模块可直接跳转到指定知识类型的录入表单", async () => {
   const { default: NewKnowledge } = await import("../src/pages/knowledge-base/new.vue")
   const router = testRouter()
   await router.push("/knowledge-base/new?mode=manual&type=研判案例")
@@ -284,7 +298,7 @@ test("其他模块可直接跳转到指定知识类型的录入表单", async ()
   wrapper.unmount()
 })
 
-test("新增与上传页面的返回按钮回到对应入口", async () => {
+it("新增与上传页面的返回按钮回到对应入口", async () => {
   const { default: NewKnowledge } = await import("../src/pages/knowledge-base/new.vue")
   const { default: UploadDocument } = await import("../src/pages/knowledge-base/upload.vue")
   const router = testRouter()
@@ -303,7 +317,7 @@ test("新增与上传页面的返回按钮回到对应入口", async () => {
   uploadPage.unmount()
 }, 15000)
 
-test("文档库入口跳转到同一上传页面", async () => {
+it("文档库入口跳转到同一上传页面", async () => {
   const { default: DocumentsTab } = await import("../src/pages/knowledge-base/components/DocumentsTab.vue")
   const router = testRouter()
   await router.push("/knowledge-base")
@@ -316,7 +330,7 @@ test("文档库入口跳转到同一上传页面", async () => {
   wrapper.unmount()
 }, 15000)
 
-test("文档库按每页 10 份请求，翻页只展示对应页", async () => {
+it("文档库按每页 10 份请求，翻页只展示对应页", async () => {
   const { getDocuments } = await import("../src/pages/knowledge-base/api")
   const firstPage = (await getDocuments({ role: "fj", page: 1, pageSize: 10 })).data
   const secondPage = (await getDocuments({ role: "fj", page: 2, pageSize: 10 })).data
@@ -338,7 +352,7 @@ test("文档库按每页 10 份请求，翻页只展示对应页", async () => {
   wrapper.unmount()
 }, 30000)
 
-test("知识、文档库、待办统一显示完整分页并按每页条数重新请求", async () => {
+it("知识、文档库、待办统一显示完整分页并按每页条数重新请求", async () => {
   const { getDocuments, getTodos } = await import("../src/pages/knowledge-base/api")
   const { default: UnitsTab } = await import("../src/pages/knowledge-base/components/UnitsTab.vue")
   const { default: DocumentsTab } = await import("../src/pages/knowledge-base/components/DocumentsTab.vue")
@@ -379,7 +393,7 @@ test("知识、文档库、待办统一显示完整分页并按每页条数重�
   todos.unmount()
 }, 30000)
 
-test("文档库展示统计概览和文档详情，并可同步新发布成果", async () => {
+it("文档库展示统计概览和文档详情，并可同步新发布成果", async () => {
   const { default: DocumentsTab } = await import("../src/pages/knowledge-base/components/DocumentsTab.vue")
   const router = testRouter()
   await router.push("/knowledge-base")
@@ -409,7 +423,7 @@ test("文档库展示统计概览和文档详情，并可同步新发布成果",
   wrapper.unmount()
 }, 30000)
 
-test("独立上传页面完成抽取、逐条校核和入库", async () => {
+it("独立上传页面完成抽取、逐条校核和入库", async () => {
   const { default: UploadDocument } = await import("../src/pages/knowledge-base/upload.vue")
   const router = testRouter()
   await router.push("/knowledge-base/upload")
@@ -429,7 +443,7 @@ test("独立上传页面完成抽取、逐条校核和入库", async () => {
   wrapper.unmount()
 }, 30000)
 
-test("已有文档可直达逐条校核页面", async () => {
+it("已有文档可直达逐条校核页面", async () => {
   const { default: UploadDocument } = await import("../src/pages/knowledge-base/upload.vue")
   const mock = await import("../src/pages/knowledge-base/mock")
   const doc = (await mock.uploadDocumentApi({ role: "fj", name: "待校核月报.docx", size: "1 MB", type: "常规报告", scene: "月度运行分析", tags: ["月度运行分析"] })).data
@@ -539,7 +553,7 @@ it("共享弹框校验省份和必选确认项，提交选定范围", async () =
   wrapper.unmount()
 }, 15000)
 
-test("知识列表每页 10 条，切页请求下一页并在切换分类时重置", async () => {
+it("知识列表每页 10 条，切页请求下一页并在切换分类时重置", async () => {
   const { getKnowledgeUnits } = await import("../src/pages/knowledge-base/api")
   const firstPage = (await getKnowledgeUnits({ role: "fj", page: 1, pageSize: 10 })).data
   const secondPage = (await getKnowledgeUnits({ role: "fj", page: 2, pageSize: 10 })).data
@@ -566,7 +580,7 @@ test("知识列表每页 10 条，切页请求下一页并在切换分类时重�
   wrapper.unmount()
 }, 15000)
 
-test("生成回答的参考条目可选择，业务补充独立填写并转给他人", async () => {
+it("生成回答的参考条目可选择，业务补充独立填写并转给他人", async () => {
   const { default: QaTab } = await import("../src/pages/knowledge-base/components/QaTab.vue")
   const mock = await import("../src/pages/knowledge-base/mock")
   const question = "美国加征关税对福建用电影响多大？"
@@ -593,7 +607,7 @@ test("生成回答的参考条目可选择，业务补充独立填写并转给�
   wrapper.unmount()
 }, 15000)
 
-test("依据不足时按新版原型转给补充人，补充后由提问人确认入库", async () => {
+it("依据不足时按新版原型转给补充人，补充后由提问人确认入库", async () => {
   const { default: QaTab } = await import("../src/pages/knowledge-base/components/QaTab.vue")
   const mock = await import("../src/pages/knowledge-base/mock")
   const question = "未收录的专项问题 12345"
@@ -617,7 +631,7 @@ test("依据不足时按新版原型转给补充人，补充后由提问人确�
   wrapper.unmount()
 }, 15000)
 
-test("选择补充专家支持按组选择、搜索，确认后保留已选人员", async () => {
+it("选择补充专家支持按组选择、搜索，确认后保留已选人员", async () => {
   const { default: QaTab } = await import("../src/pages/knowledge-base/components/QaTab.vue")
   const wrapper = mount(QaTab, { props: { role: "fj" }, attachTo: document.body })
   await flushPromises()
@@ -641,7 +655,7 @@ test("选择补充专家支持按组选择、搜索，确认后保留已选人�
   wrapper.unmount()
 }, 15000)
 
-test("新版抽取结果可撤销，农排问题返回多条可分别采用的答案", async () => {
+it("新版抽取结果可撤销，农排问题返回多条可分别采用的答案", async () => {
   const mock = await import("../src/pages/knowledge-base/mock")
   const doc = (await mock.uploadDocumentApi({ role: "md", name: "撤销校核示例.pdf", size: "1 MB", type: "常规报告", scene: "农业排灌", tags: ["农业排灌", "沙地井灌"] })).data
   const extracted = (await mock.startExtractionApi(doc.id, "md")).data
@@ -658,7 +672,7 @@ test("新版抽取结果可撤销，农排问题返回多条可分别采用的�
   expect((await mock.getKnowledgeUnitApi(second.id, "md")).data.cites).toBe(before + 1)
 })
 
-test("多位补充人各有待办，补充结果由提问人确认后入库", async () => {
+it("多位补充人各有待办，补充结果由提问人确认后入库", async () => {
   const mock = await import("../src/pages/knowledge-base/mock")
   const question = `多方补充问题 ${Date.now()}`
   await mock.runQaActionApi({ role: "fj", question, action: "delegate", assignees: ["ex", "md"] })
@@ -674,7 +688,7 @@ test("多位补充人各有待办，补充结果由提问人确认后入库", as
   expect((await mock.getKnowledgeUnitsApi({ role: "fj", keyword: question })).data[0].type).toBe("问答对")
 })
 
-test("分类与标签操作同步到待办、统一分类和上传可选项", async () => {
+it("分类与标签操作同步到待办、统一分类和上传可选项", async () => {
   const mock = await import("../src/pages/knowledge-base/mock")
   const suffix = Date.now()
   const localTag = `测试场景${suffix}`
@@ -696,7 +710,7 @@ test("分类与标签操作同步到待办、统一分类和上传可选项", as
   expect(extracted.candidates.every(item => ["研判案例", "事实结论"].includes(item.type))).toBe(true)
 })
 
-test("专家被邀请回复可提交并留存处理状态", async () => {
+it("专家被邀请回复可提交并留存处理状态", async () => {
   const mock = await import("../src/pages/knowledge-base/mock")
   const before = (await mock.getTodosApi("ex")).data.find(item => item.id === "expert-mention")!
   expect(before.actions).toContain("submit-reply")
@@ -706,7 +720,7 @@ test("专家被邀请回复可提交并留存处理状态", async () => {
   expect(after.actions).toHaveLength(0)
 })
 
-test("智能问答模糊检索已入库的研判案例，并可引用知识", async () => {
+it("智能问答模糊检索已入库的研判案例，并可引用知识", async () => {
   const mock = await import("../src/pages/knowledge-base/mock")
   const { default: QaTab } = await import("../src/pages/knowledge-base/components/QaTab.vue")
   const suffix = Date.now()
@@ -857,7 +871,9 @@ it("批量校核失败即停止，完成入库等待确认时不重复提交", a
     await wrapper.findAll("button").find(button => button.text() === "其余全部确认")!.trigger("click")
     await flushPromises()
     let accept!: (value: never) => void
-    vi.mocked(ElMessageBox.confirm).mockImplementationOnce(() => new Promise(resolve => { accept = resolve }))
+    vi.mocked(ElMessageBox.confirm).mockImplementationOnce(() => new Promise((resolve) => {
+      accept = resolve
+    }))
     const finish = vi.spyOn(api, "completeExtraction")
     const complete = wrapper.findAll("button").find(button => button.text() === "完成入库")!
     await complete.trigger("click")
@@ -866,7 +882,9 @@ it("批量校核失败即停止，完成入库等待确认时不重复提交", a
     accept("confirm" as never)
     await flushPromises()
     expect(finish).toHaveBeenCalledExactlyOnceWith(doc.id, "fj")
-  } finally { wrapper.unmount() }
+  } finally {
+    wrapper.unmount()
+  }
 }, 15000)
 
 it("取消新增知识保留填写内容，确认后保存", async () => {
