@@ -132,6 +132,38 @@ it("问答保留原欢迎页、搜索和热点区，提问请求按后端字段�
   expect(calls.request).not.toHaveBeenCalled()
 })
 
+it("智能问答空值或纯空格点击提问、按回车均提示且不请求接口", async () => {
+  const page = await render("qa")
+  const { ElMessage } = await import("element-plus")
+  const warning = vi.spyOn(ElMessage, "warning").mockImplementation(() => ({ close: () => {} }))
+  const input = page.find(".qa-inputbox input")
+  for (const value of ["", "   "]) {
+    await input.setValue(value)
+    await page.find(".qa-go").trigger("click")
+    await input.trigger("keyup", { key: "Enter" })
+    await flushPromises()
+  }
+  expect(warning).toHaveBeenCalledTimes(4)
+  expect(warning).toHaveBeenCalledWith("请输入业务问题")
+  expect(calls.ask).not.toHaveBeenCalled()
+  expect(calls.request).not.toHaveBeenCalled()
+  expect(page.find(".qa-hero").exists()).toBe(true)
+})
+
+it("智能问答正常问题去除首尾空格，随后空提交保留已有答复", async () => {
+  const page = await render("qa")
+  const input = page.find(".qa-inputbox input")
+  await input.setValue("  本月售电量  ")
+  await page.find(".qa-go").trigger("click")
+  await flushPromises()
+  expect(calls.ask).toHaveBeenCalledExactlyOnceWith({ question: "本月售电量", interaction: "guided" })
+  await input.setValue("   ")
+  await page.find(".qa-go").trigger("click")
+  await flushPromises()
+  expect(calls.ask).toHaveBeenCalledOnce()
+  expect(page.find(".generated-panel").text()).toContain("真实答复")
+})
+
 it("知识与文档库共用后端库房字典，不混入旧本省库和他省库选项", async () => {
   const knowledge = await render()
   const labels = (select: VueWrapper) => select.findAllComponents({ name: "ElOption" }).map(option => option.props("label"))

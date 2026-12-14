@@ -3,13 +3,21 @@ import axios from "axios"
 
 export const apiPrefix = "/api/v1/knowledge"
 const baseURL = (import.meta.env.VITE_CLIENT_KNOWLEDGE_BASE || apiPrefix).replace(/\/$/, "")
+const debugToken = import.meta.env.DEV ? import.meta.env.VITE_CLIENT_DEBUG_TOKEN?.trim().replace(/^Bearer\s+/i, "") : undefined
+const workflowToken = import.meta.env.DEV ? import.meta.env.VITE_CLIENT_DEBUG_WORKFLOW_TOKEN?.trim().replace(/^Bearer\s+/i, "") : undefined
 const client = axios.create({ baseURL, timeout: 30000, withCredentials: true })
+client.interceptors.request.use((config) => {
+  const workflow = /^\/(?:library|categories|taxonomy|documents|manual-entries|sharing)(?:[/?]|$)/.test(config.url || "")
+  const token = workflow ? workflowToken || debugToken : debugToken
+  if (token) config.headers.set("Authorization", `Bearer ${token}`)
+  return config
+})
 export class ClientApiError extends Error {
   constructor(message: string, public status?: number, public code?: string, public requestId?: string) {
     super(message)
   }
 }
-/** 业务身份和服务凭据由平台网关注入，不转发自有 Node 的 Token。 */
+/** 默认由平台网关注入身份；开发时可显式配置联调 Token，不读取旧 Node Token。 */
 async function exchange<T>(path: string, config: AxiosRequestConfig = {}): Promise<AxiosResponse<T>> {
   try {
     return await client.request<T>({ ...config, url: path })

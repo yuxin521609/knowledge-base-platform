@@ -72,6 +72,11 @@ if (!clientMode) {
 
 async function ask(text = question.value) {
   if (busy.value || actionBusy.value) return
+  text = text.trim()
+  if (!text) {
+    ElMessage.warning("请输入业务问题")
+    return
+  }
   const previousContext = answer.value?.client?.context
   // 每次提问重置上一次的编辑、追问和分派状态，再加载新的匹配结果。
   question.value = text

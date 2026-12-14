@@ -21,6 +21,8 @@ pnpm dev:client  # 后端接口，默认同源 /api/v1/knowledge
 
 浏览器沿用平台登录会话，服务令牌及组织身份由可信网关注入；不调用自有账号密码登录。开发联调可在本地 `.env.local` 设置 `VITE_CLIENT_PROXY_TARGET=https://实际后端网关源站`，再重启 Vite。没有配置时照常同源请求并报错，不阻拦页面操作，也不回退旧服务器。
 
+临时使用固定 Token 联调时，在 `.env.local` 填写 `VITE_CLIENT_DEBUG_TOKEN`（普通服务令牌）和 `VITE_CLIENT_DEBUG_WORKFLOW_TOKEN`（工作流令牌）后重启。开发请求按接口范围添加 Bearer 请求头；此配置不进入 Git，也不用于生产构建，详见 [后端接口接入](docs/后端接口接入.md#临时-token-联调)。
+
 部署构建默认使用同源后端接口：
 
 ```bash
