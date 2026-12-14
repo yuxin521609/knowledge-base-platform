@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { createMemoryHistory } from "vue-router"
-import { getHostSession, mockLogin, mockLogout } from "@/auth/session"
+import { getHostSession, mockLogout } from "@/auth/session"
 import { createKnowledgeRouter } from "@/router"
 
 beforeEach(() => {
@@ -16,20 +16,16 @@ it("主应用会话优先读取 user_info，无效时回退 USERMODEL", () => {
   expect(getHostSession()?.userId).toBe("u2")
 })
 
-it("独立运行时只开放登录与知识库路由", async () => {
+it("后端接入由平台会话鉴权，不再跳自有登录或要求 Node Token", async () => {
   const router = createKnowledgeRouter(createMemoryHistory())
-  await router.push("/knowledge-base/new")
-  expect(router.currentRoute.value.path).toBe("/login")
-  expect(router.currentRoute.value.query.redirect).toBe("/knowledge-base/new")
-
-  mockLogin("admin", "12345678")
   await router.push("/knowledge-base/new")
   expect(router.currentRoute.value.path).toBe("/knowledge-base/new")
   expect(router.getRoutes().map(route => route.path)).not.toContain("/demo")
-
   mockLogout()
   await router.push("/knowledge-base")
-  expect(router.currentRoute.value.path).toBe("/login")
+  expect(router.currentRoute.value.path).toBe("/knowledge-base")
+  await router.push("/login")
+  expect(router.currentRoute.value.path).toBe("/knowledge-base")
 }, 60000)
 
 it("真实后端模式只使用后端会话和登录角色", async () => {

@@ -12,6 +12,10 @@ export const roles: { value: RoleCode, label: string }[] = [
 
 /** 真实后端使用登录用户角色；演示模式沿用手动选择的身份。 */
 export function getKnowledgeRole(): RoleCode {
+  if (import.meta.env.VITE_CLIENT_KNOWLEDGE_BASE) {
+    const role = String(getHostSession()?.role || "")
+    return ({ city: "qz", province: "fj", hq: "hq", expert: "ex", admin: "hq", fj: "fj", md: "md", qz: "qz", cf: "cf", ex: "ex" } as Record<string, RoleCode>)[role] || "fj"
+  }
   const backendRole = isMicroApp ? getHostRole() : import.meta.env.VITE_KB_MOCK === "false" ? getBackendSession()?.user.role : undefined
   if (backendRole) return backendRole === "province" ? "fj" : backendRole === "city" ? "qz" : backendRole
   const saved = localStorage.getItem("kb-demo-role")
@@ -19,15 +23,21 @@ export function getKnowledgeRole(): RoleCode {
 }
 
 export function getOwnRegion() {
+  if (import.meta.env.VITE_CLIENT_KNOWLEDGE_BASE) {
+    const session = getHostSession()
+    return session ? { organizationName: typeof session.organizationName === "string" ? session.organizationName : undefined, provinceName: typeof session.provinceName === "string" ? session.provinceName : undefined, cityName: typeof session.cityName === "string" ? session.cityName : undefined } : null
+  }
   if (!isMicroApp) {
     if (import.meta.env.VITE_KB_MOCK !== "false") return null
     const user = getBackendSession()?.user
     return user ? { ...user, provinceName: user.role === "hq" || user.role === "ex" ? undefined : user.provinceName } : null
   }
   const session = getHostSession()
-  return session ? {
-    organizationName: typeof session.organizationName === "string" ? session.organizationName : undefined,
-    provinceName: session.role !== "hq" && session.role !== "ex" && typeof session.provinceName === "string" ? session.provinceName : undefined,
-    cityName: typeof session.cityName === "string" ? session.cityName : undefined
-  } : null
+  return session
+    ? {
+        organizationName: typeof session.organizationName === "string" ? session.organizationName : undefined,
+        provinceName: session.role !== "hq" && session.role !== "ex" && typeof session.provinceName === "string" ? session.provinceName : undefined,
+        cityName: typeof session.cityName === "string" ? session.cityName : undefined
+      }
+    : null
 }

@@ -1,5 +1,3 @@
-# 全局 ts 类型检查（此操作会增加 git commit 时长）
-npx vue-tsc
-
-# 执行 lint-staged 中配置的任务
-npx lint-staged
+# pnpm 按 .npmrc 使用固定 Node 和本地依赖，避免 npx 临时解析工具。
+pnpm exec lint-staged
+pnpm run typecheck

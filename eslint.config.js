@@ -15,7 +15,7 @@ export default antfu(
       semi: false
     },
     // 忽略文件
-    ignores: ["*/skills"]
+    ignores: ["*/skills", "types/auto/**", "docs/archive/**"]
   },
   {
     // 对所有文件都生效的规则

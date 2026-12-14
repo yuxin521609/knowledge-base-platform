@@ -2,27 +2,32 @@
   "name": "knowledge-base-platform",
   "type": "module",
   "version": "5.2.0",
-  "description": "用电需求分析知识库子应用",
   "private": true,
   "packageManager": "pnpm@10.28.0",
+  "description": "用电需求分析知识库子应用",
+  "engines": {
+    "node": ">=22.22.1"
+  },
   "scripts": {
-    "dev": "vite --mode mock",
-    "dev:mock": "vite --mode mock",
-    "dev:local": "vite --mode local-backend",
-    "dev:java": "vite --mode java-backend",
-    "dev:server": "vite --mode server-backend",
+    "dev": "vite --mode client-backend",
+    "dev:client": "vite --mode client-backend",
+    "dev:mock": "vite --mode client-backend",
+    "dev:local": "vite --mode client-backend",
+    "dev:java": "vite --mode client-backend",
+    "dev:server": "vite --mode client-backend",
     "build:staging": "vue-tsc && vite build --mode staging",
     "build": "vue-tsc && vite build --mode production",
     "build:micro": "vue-tsc && vite build --mode micro",
     "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit",
     "lint": "eslint --fix",
     "prepare": "husky",
     "test": "vitest"
   },
   "dependencies": {
+    "@element-plus/icons-vue": "2.3.2",
     "axios": "1.18.1",
     "element-plus": "2.14.2",
-    "@element-plus/icons-vue": "2.3.2",
     "vue": "3.5.39",
     "vue-router": "5.1.0"
   },
@@ -45,6 +50,6 @@
     "vue-tsc": "3.3.7"
   },
   "lint-staged": {
-    "*": "eslint --fix"
+    "*.{js,cjs,mjs,ts,tsx,vue,json,jsonc,md,yml,yaml,css,scss,html}": "eslint --fix --no-warn-ignored"
   }
 }

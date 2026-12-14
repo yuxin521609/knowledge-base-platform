@@ -1,6 +1,9 @@
 <script lang="ts" setup>
 import type { QaActionInput, QaResult, RoleCode, UnitView } from "../types"
-import { askQuestion, getSampleQuestions, runKnowledgeAction, runQaAction } from "../api"
+import { ElMessage } from "element-plus"
+import { askQuestion, clientMode, getSampleQuestions, runKnowledgeAction, runQaAction } from "../api"
+import { askQuestion as askClient, downloadCitation } from "../client/adapter"
+import { errorText } from "../client/http"
 import { confirmAction } from "../confirm"
 import { qualityLabel } from "../constants"
 
@@ -11,6 +14,9 @@ const question = ref("")
 const samples = ref<string[]>([])
 const visibleSamples = ref<string[]>([])
 const answer = ref<QaResult>()
+const clientRecipient = ref("")
+const actionBusy = ref(false)
+const clientCanSave = computed(() => !!answer.value?.client?.facts?.some(fact => /^card_[0-9a-f]{64}$/.test(fact.id || "")) || !!answer.value?.client?.qa_candidates?.some(item => item.cards?.length))
 // 问答结果分为相似答案、生成回答和无匹配，后续操作依类型展示。
 const busy = ref(false)
 const done = ref("")
@@ -56,13 +62,17 @@ function shuffleSamples() {
   visibleSamples.value = [...samples.value].sort(() => Math.random() - 0.5).slice(0, 4)
 }
 
-getSampleQuestions().then(({ data }) => {
-  samples.value = data.items
-  question.value = data.items[0] || ""
-  shuffleSamples()
-})
+if (!clientMode) {
+  getSampleQuestions().then(({ data }) => {
+    samples.value = data.items
+    question.value = data.items[0] || ""
+    shuffleSamples()
+  }).catch(error => ElMessage.error(errorText(error)))
+}
 
 async function ask(text = question.value) {
+  if (busy.value || actionBusy.value) return
+  const previousContext = answer.value?.client?.context
   // 每次提问重置上一次的编辑、追问和分派状态，再加载新的匹配结果。
   question.value = text
   busy.value = true
@@ -81,13 +91,14 @@ async function ask(text = question.value) {
   selectedExperts.value = []
   expertGroups.value = []
   try {
-    answer.value = (await askQuestion(text, props.role)).data
+    answer.value = (clientMode ? await askClient(text, previousContext) : await askQuestion(text, props.role)).data
+    if (clientMode) notice.value = answer.value.client?.clarification || answer.value.client?.notice || ""
     if (answer.value.kind === "none") assignVisible.value = true
     selectedPoints.value = []
     answerText.value = answer.value.kind === "similar" ? answer.value.matchedUnit?.content || "" : ""
     if (answer.value.kind === "generated") selectedPoints.value = answer.value.answer?.points.map((_, index) => index) || []
   } catch (error) {
-    ElMessage.error((error as Error).message)
+    ElMessage.error(errorText(error))
   } finally {
     busy.value = false
   }
@@ -105,20 +116,26 @@ function resetQuestion() {
 
 async function act(action: QaActionInput["action"], content?: string, unitId?: string, index = -1, questionOverride?: string) {
   // 采用、修订、确认、反馈与分派共用问答动作接口；有数据变更时通知父页。
-  if (!answer.value) return false
+  if (!answer.value || actionBusy.value) return false
   const labels = { adopt: "采用已有答案", revise: "保存新版本并采用", confirm: "确认入库", good: "提交有帮助反馈", bad: "提交核查反馈", evaluate: "加入问答评测集", delegate: "发给所选人员补充" }
   if (!await confirmAction(labels[action], questionOverride || answer.value.question)) return false
+  actionBusy.value = true
   try {
-    await runQaAction({
+    const response = await runQaAction({
       role: props.role,
       question: questionOverride || answer.value.question,
       action,
       unitId: unitId || answer.value.matchedUnit?.id || answer.value.references[0]?.id,
       content: action === "revise" || action === "confirm" ? content ?? answerText.value : action === "delegate" ? supplementText.value : undefined,
       referenceIds: answer.value.references.map(item => item.id),
-      recipients: action === "delegate" ? delegationRecipients.value : undefined
+      recipients: action === "delegate" ? clientMode ? [{ name: clientRecipient.value.trim(), role: "fj" }] : delegationRecipients.value : undefined
     })
     done.value = action === "delegate" ? `已发给「${selectedRecipients.value.join("、")}」补充` : ({ adopt: "已采用已有答案", revise: "已保存新版本并采用", confirm: "已确认入库，并加入评测集", good: "已记录有帮助", bad: "已提交运营组核查", evaluate: "已加入问答评测集" })[action]
+    if (clientMode) {
+      const data = response.data as { state?: string, id?: string }
+      done.value = action === "adopt" ? "已采用答案" : action === "revise" ? "已提交修订审核，原答案在通过前继续有效" : action === "confirm" ? "问答对已提交审核" : "反馈已提交"
+      if (data.id) done.value += `，请保存编号：${data.id}`
+    }
     ElMessage.success(done.value)
     if (["adopt", "revise", "confirm", "good", "evaluate", "delegate"].includes(action)) emit("changed")
     if (action === "revise") editing.value = false
@@ -126,8 +143,10 @@ async function act(action: QaActionInput["action"], content?: string, unitId?: s
     if (action === "confirm") assignVisible.value = false
     return true
   } catch (error) {
-    ElMessage.error((error as Error).message)
+    ElMessage.error(errorText(error))
     return false
+  } finally {
+    actionBusy.value = false
   }
 }
 
@@ -182,9 +201,22 @@ async function actFollow(action: "confirm" | "revise", index: number) {
   followDoneIndex.value = index
 }
 
-function rejectSimilar() {
+async function rejectSimilar() {
   // 用户判定相似答案不适用后，切换到带引用的候选生成回答。
   if (!answer.value) return
+  if (clientMode) {
+    if (busy.value) return
+    busy.value = true
+    try {
+      answer.value = (await askClient(answer.value.question, answer.value.client?.context, "generate", answer.value.client?.filters)).data
+      selectedPoints.value = answer.value.answer?.points.map((_, index) => index) || []
+    } catch (error) {
+      ElMessage.error(errorText(error))
+    } finally {
+      busy.value = false
+    }
+    return
+  }
   answer.value = { ...answer.value, kind: "generated", matchedUnit: undefined }
   selectedPoints.value = answer.value.answer?.points.map((_, index) => index) || []
   generatedSupplement.value = ""
@@ -194,15 +226,19 @@ function rejectSimilar() {
 async function citeKnowledge(unit: UnitView, index: number) {
   if (!await confirmAction("引用知识", unit.title)) return
   try {
-    await runKnowledgeAction({ id: unit.id, role: props.role, action: "cite" })
-    unit.cites += 1
+    if (clientMode) {
+      await navigator.clipboard.writeText(`${unit.title}（${unit.src}）`)
+    } else {
+      await runKnowledgeAction({ id: unit.id, role: props.role, action: "cite" })
+      unit.cites += 1
+    }
     doneIndex.value = index
-    done.value = "已引用知识"
+    done.value = clientMode ? "已复制引用" : "已引用知识"
     assignVisible.value = false
     ElMessage.success(done.value)
     emit("changed")
   } catch (error) {
-    ElMessage.error((error as Error).message)
+    ElMessage.error(errorText(error))
   }
 }
 
@@ -224,7 +260,7 @@ async function requestKnowledgeAccess(unit: UnitView) {
     ElMessage.success("已提交查看申请")
     await ask()
   } catch (error) {
-    ElMessage.error((error as Error).message)
+    ElMessage.error(errorText(error))
   }
 }
 </script>
@@ -257,7 +293,7 @@ async function requestKnowledgeAccess(unit: UnitView) {
     </section>
     <template v-if="!answer">
       <div class="qa-rec-title">
-        <span class="qa-rec-label">热点问题</span><button class="qa-shuffle" type="button" @click="shuffleSamples">
+        <span class="qa-rec-label">热点问题</span><button class="qa-shuffle" type="button" :disabled="clientMode" :title="clientMode ? '后端暂无热点问题接口' : undefined" @click="shuffleSamples">
           ↻ 换一换
         </button>
       </div>
@@ -275,12 +311,12 @@ async function requestKnowledgeAccess(unit: UnitView) {
         </div><div v-for="(matched, index) in similarAnswers" :key="matched.id" class="kb-card similar-card">
           <div class="kb-card-head">
             <el-tag type="success">
-              {{ matched.type === '问答对' ? `相似度 ${index === 0 ? matched.id === 'Q1' ? '93%' : matched.id === 'Q3' ? '88%' : '90%' : '76%'}` : '知识匹配' }}
+              {{ clientMode ? `相似度 ${matched.client?.similarity ?? '—'}%` : matched.type === '问答对' ? `相似度 ${index === 0 ? matched.id === 'Q1' ? '93%' : matched.id === 'Q3' ? '88%' : '90%' : '76%'}` : '知识匹配' }}
             </el-tag><h4>{{ matched.title }}</h4>
           </div>
           <div class="kb-tags">
             <el-tag>{{ matched.lib }}库</el-tag><el-tag type="info">
-              {{ qualityLabel(matched.lv) }}
+              {{ matched.client?.status || qualityLabel(matched.lv) }}
             </el-tag><span class="kb-muted">已被采用 {{ matched.cites }} 次 · 最近更新 {{ matched.log.at(-1)?.[0] }}</span>
           </div>
           <p class="kb-pre">
@@ -307,7 +343,7 @@ async function requestKnowledgeAccess(unit: UnitView) {
               <el-input v-model="answerText" type="textarea" :rows="5" />
               <div class="kb-actions">
                 <el-button type="primary" :disabled="!answerText.trim()" @click="act('revise', answerText, matched.id, index)">
-                  保存新版本并采用
+                  {{ clientMode ? '提交修订审核' : '保存新版本并采用' }}
                 </el-button><el-button @click="editing = false">
                   取消
                 </el-button>
@@ -371,7 +407,13 @@ async function requestKnowledgeAccess(unit: UnitView) {
               <el-checkbox :value="index" /><b>{{ index + 1 }}</b><span>{{ point[0] }}</span><small>{{ point[1] }}</small>
             </div>
           </el-checkbox-group>
-          <div class="answer-edit">
+          <div v-if="clientMode" class="kb-actions">
+            <el-button type="primary" :disabled="actionBusy || !clientCanSave" @click="act('confirm', [...answer!.answer!.points.filter((_, index) => selectedPoints.includes(index)).map(point => point[0]), generatedSupplement].filter(Boolean).join('\n'))">
+              生成问答对
+            </el-button><el-button :disabled="actionBusy" @click="act('bad')">
+              回答有误
+            </el-button>
+          </div><div class="answer-edit">
             <p>业务补充 / 修正</p><el-input v-model="generatedSupplement" type="textarea" :rows="3" placeholder="补充答复要点、最新情况或口径说明" /><div class="kb-actions">
               <el-button @click="assignVisible = true">
                 转给他人补充
@@ -387,9 +429,11 @@ async function requestKnowledgeAccess(unit: UnitView) {
               </el-tag><el-tag size="small" type="info">
                 {{ unit.lib }}库
               </el-tag><el-tag size="small" type="success">
-                {{ qualityLabel(unit.lv) }}
+                {{ unit.client?.status || qualityLabel(unit.lv) }}
               </el-tag>
-            </div><span>{{ unit.title }}</span><small>{{ unit.src }}</small>
+            </div><span>{{ unit.title }}</span><small>{{ unit.src }}</small><el-button v-if="clientMode && unit.client?.citations?.some(item => item.download_url && item.can_download !== false)" link @click="downloadCitation(unit).catch(error => ElMessage.error(error.message))">
+              下载引用原件
+            </el-button>
           </div>
         </aside>
       </div>
@@ -408,15 +452,15 @@ async function requestKnowledgeAccess(unit: UnitView) {
             </div>
           </div>
           <div class="recipient-row">
-            <span>选择补充人：</span><el-button v-for="name in recipientOptions" :key="name" size="small" :type="selectedRecipients.includes(name) ? 'primary' : 'default'" @click="toggleRecipient(name)">
+            <span>选择补充人：</span><el-input v-if="clientMode" v-model="clientRecipient" maxlength="40" placeholder="填写一位平台补充人姓名" style="width:240px" /><el-button v-for="name in clientMode ? [] : recipientOptions" :key="name" size="small" :type="selectedRecipients.includes(name) ? 'primary' : 'default'" @click="toggleRecipient(name)">
               {{ name }}
-            </el-button><el-button size="small" @click="openExpertPicker">
+            </el-button><el-button size="small" :disabled="clientMode" @click="openExpertPicker">
               选择+
             </el-button>
           </div>
           <label class="supplement-label">业务补充 / 修正<el-input v-model="supplementText" type="textarea" :rows="4" placeholder="填写需要补充或回答的问题（可不填）" /></label>
           <div class="kb-actions">
-            <el-button v-if="!done" :disabled="!selectedRecipients.length" @click="act('delegate')">
+            <el-button v-if="!done" :disabled="actionBusy || (clientMode ? !clientRecipient.trim() : !selectedRecipients.length)" @click="act('delegate')">
               发给所选人员补充
             </el-button><span v-else class="kb-done">{{ done }}</span>
           </div>
@@ -429,9 +473,11 @@ async function requestKnowledgeAccess(unit: UnitView) {
               </el-tag><el-tag size="small" type="info">
                 {{ unit.lib }}库
               </el-tag><el-tag size="small" type="success">
-                {{ qualityLabel(unit.lv) }}
+                {{ unit.client?.status || qualityLabel(unit.lv) }}
               </el-tag>
-            </div><span>{{ unit.title }}</span><small>{{ unit.src }}</small>
+            </div><span>{{ unit.title }}</span><small>{{ unit.src }}</small><el-button v-if="clientMode && unit.client?.citations?.some(item => item.download_url && item.can_download !== false)" link @click="downloadCitation(unit).catch(error => ElMessage.error(error.message))">
+              下载引用原件
+            </el-button>
           </div>
         </aside>
       </div>

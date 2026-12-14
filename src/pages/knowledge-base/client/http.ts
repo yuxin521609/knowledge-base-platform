@@ -1,0 +1,89 @@
+import type { AxiosRequestConfig, AxiosResponse } from "axios"
+import axios from "axios"
+
+export const apiPrefix = "/api/v1/knowledge"
+const baseURL = (import.meta.env.VITE_CLIENT_KNOWLEDGE_BASE || apiPrefix).replace(/\/$/, "")
+const client = axios.create({ baseURL, timeout: 30000, withCredentials: true })
+export class ClientApiError extends Error {
+  constructor(message: string, public status?: number, public code?: string, public requestId?: string) {
+    super(message)
+  }
+}
+/** 业务身份和服务凭据由平台网关注入，不转发自有 Node 的 Token。 */
+async function exchange<T>(path: string, config: AxiosRequestConfig = {}): Promise<AxiosResponse<T>> {
+  try {
+    return await client.request<T>({ ...config, url: path })
+  } catch (error) {
+    if (error instanceof ClientApiError)
+      throw error
+    if (!axios.isAxiosError(error))
+      throw error
+    let data = error.response?.data
+    if (data instanceof Blob) {
+      try {
+        data = JSON.parse(await data.text())
+      } catch {
+        data = undefined
+      }
+    }
+    const status = error.response?.status
+    const requestId = data?.request_id || error.response?.headers["x-request-id"]
+    const message = data?.error?.message || (status === 401 ? "知识服务凭据无效，请联系平台网关管理员" : status === 403 ? "当前平台身份无权访问，请检查平台会话及网关组织配置" : error.code === "ECONNABORTED" ? "请求超时，写入结果可能尚未确认，请先刷新记录" : "无法连接后端接口，请检查网关地址或网络")
+    throw new ClientApiError(message, status, data?.error?.code || error.code, requestId)
+  }
+}
+export async function send<T>(path: string, config: AxiosRequestConfig = {}): Promise<T> {
+  const response = await exchange<{
+    data: T
+  }>(path, config)
+  if (!response.data || !Object.hasOwn(response.data, "data"))
+    throw new ClientApiError("后端接口未返回 data，请检查网关响应", response.status, undefined, response.headers["x-request-id"])
+  return response.data.data
+}
+export function errorText(error: unknown) {
+  const message = error instanceof Error ? error.message : "请求失败"
+  const hint = error instanceof ClientApiError && error.status === 409 ? "；记录已发生变化，请刷新核对后再操作" : ""
+  return error instanceof ClientApiError && error.requestId ? `${message}${hint}（请求编号：${error.requestId}）` : message + hint
+}
+
+export const writeOutcomeUnknown = (error: unknown) => error instanceof ClientApiError && (error.status === undefined || error.status === 408 || error.status >= 500 || (error.status >= 200 && error.status < 300))
+export function json<T>(path: string, body: object, limit = 12000, timeout?: number) {
+  if (new TextEncoder().encode(JSON.stringify(body)).byteLength > limit)
+    return Promise.reject(new ClientApiError(`请求内容超过 ${limit} 字节，请缩短内容`))
+  return send<T>(path, { method: "POST", data: body, headers: { "Content-Type": "application/json" }, timeout })
+}
+/** 引用地址按文档原样使用，限制在知识服务 sources 路径，保留 case_id。 */
+export function citationPath(url: string) {
+  const parsed = new URL(url, "https://knowledge.invalid")
+  if (parsed.origin !== "https://knowledge.invalid" || !new RegExp(`^${apiPrefix}/sources/[0-9a-f]{64}$`).test(parsed.pathname))
+    throw new ClientApiError("引用下载地址无效，请刷新引用")
+  return parsed.pathname.slice(apiPrefix.length) + parsed.search
+}
+export async function saveDownload(path: string, filename: string) {
+  const response = await exchange<Blob>(path, { responseType: "blob" })
+  const blob = response.data
+  const disposition = String(response.headers["content-disposition"] || "")
+  if (!disposition.includes("attachment"))
+    throw new ClientApiError("服务未返回原件附件，请检查平台会话或网关响应", response.status, undefined, response.headers["x-request-id"])
+  const encoded = disposition.match(/filename\*\s*=\s*UTF-8''([^;]+)/i)?.[1]
+  if (encoded) {
+    try {
+      filename = decodeURIComponent(encoded.trim().replace(/^"|"$/g, ""))
+    } catch { /* 使用已知文件名 */ }
+  } else {
+    filename = disposition.match(/filename\s*=\s*"([^"]+)"/i)?.[1] || filename
+  }
+  const href = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = href
+  link.download = filename
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(href), 30000)
+}
+
+export async function downloadBlob(path: string) {
+  const response = await exchange<Blob>(path, { responseType: "blob" })
+  if (!String(response.headers["content-disposition"] || "").toLowerCase().includes("attachment"))
+    throw new ClientApiError("服务未返回原件附件，请检查平台会话或网关响应", response.status, undefined, response.headers["x-request-id"])
+  return response.data
+}

@@ -40,6 +40,7 @@ export interface KnowledgeUnit {
 }
 
 export interface UnitView extends KnowledgeUnit {
+  client?: { status: string, source?: string, similarity?: number, revision?: number, citations?: import("./client/types").Citation[] }
   canAmend?: boolean
   flowStatus: string
   locked: boolean
@@ -117,7 +118,7 @@ export interface KnowledgeDocument {
   scene: string
   by: string
   uploadedAt?: string
-  extractedCount: number
+  extractedCount: number | null
   status: "待抽取" | "待逐条校核" | "已抽取"
   size: string
   source: string
@@ -128,7 +129,7 @@ export interface KnowledgeDocument {
 
 export interface DocumentFilters {
   role: RoleCode
-  lib?: UnitFilters["lib"]
+  lib?: string
   type?: string
   source?: string
   keyword?: string
@@ -145,6 +146,7 @@ export interface Page<T> {
 }
 
 export interface DocumentView extends KnowledgeDocument {
+  client?: import("./client/types").DocumentRecord
   locked: boolean
   canExtract: boolean
   hasFile?: boolean
@@ -184,6 +186,7 @@ export interface DocumentStatistics {
 }
 
 export interface QaResult {
+  client?: import("./client/types").Answer
   kind: "similar" | "generated" | "none"
   question: string
   answer?: QaAnswer

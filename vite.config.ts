@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => {
   return {
     base: env.VITE_PUBLIC_PATH || "/",
     resolve: { alias: { "@": resolve(__dirname, "src") } },
-    server: { host: true, port: 3333, proxy: { "/api": mode === "java-backend" ? "http://127.0.0.1:8080" : "http://127.0.0.1:3000" } },
+    server: { host: true, port: 3333, proxy: env.VITE_CLIENT_PROXY_TARGET ? { "/api/v1/knowledge": { target: env.VITE_CLIENT_PROXY_TARGET, changeOrigin: true } } : undefined },
     plugins: [
       vue(),
       AutoImport({

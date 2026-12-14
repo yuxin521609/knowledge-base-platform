@@ -2,22 +2,25 @@
 import type { RoleCode } from "./types"
 import { useRoute, useRouter } from "vue-router"
 import { isMicroApp, mockLogout } from "@/auth/session"
-import { getOverview } from "./api"
-import { getKnowledgeRole, getOwnRegion, roles } from "./role"
+import { clientMode, getOverview } from "./api"
+import { hostIdentity } from "./client/display"
 import DocumentsTab from "./components/DocumentsTab.vue"
 import OperationsTab from "./components/OperationsTab.vue"
 import QaTab from "./components/QaTab.vue"
 import TodosTab from "./components/TodosTab.vue"
 import UnitsTab from "./components/UnitsTab.vue"
+import { getKnowledgeRole, getOwnRegion, roles } from "./role"
 
 defineOptions({ name: "KnowledgeBase" })
 
 // 页面统一维护身份、当前 Tab 和概览；各 Tab 通过 changed 事件触发概览刷新。
 const route = useRoute()
 const router = useRouter()
-const useMock = import.meta.env.VITE_KB_MOCK !== "false"
-const role = ref<RoleCode>(getKnowledgeRole())
+const useMock = !clientMode && import.meta.env.VITE_KB_MOCK !== "false"
+const identity = hostIdentity()
+const role = ref<RoleCode>(clientMode ? ({ city: "qz", province: "fj", hq: "hq", expert: "ex", admin: "hq" } as Record<string, RoleCode>)[identity.role || ""] || "fj" : getKnowledgeRole())
 const roleLabel = computed(() => {
+  if (clientMode) return identity.name || "平台登录身份"
   const region = getOwnRegion()
   if (!region?.organizationName) return roles.find(item => item.value === role.value)?.label || "当前用户"
   const level = role.value === "hq" ? "总部" : role.value === "ex" ? "专家" : region.cityName ? "地市" : "省级"
@@ -31,6 +34,7 @@ const shareRequested = ref(false)
 const overview = ref<Awaited<ReturnType<typeof getOverview>>["data"]>()
 
 async function refreshOverview() {
+  if (clientMode) return
   overview.value = (await getOverview(role.value)).data
 }
 
@@ -59,7 +63,9 @@ watch(role, () => {
   shareRequested.value = false
   refreshOverview()
 })
-watch(() => route.query.tab, tab => { if (typeof tab === "string" && tabs.includes(tab)) activeTab.value = tab })
+watch(() => route.query.tab, (tab) => {
+  if (typeof tab === "string" && tabs.includes(tab)) activeTab.value = tab
+})
 
 function logout() {
   // 嵌入模式不显示退出入口；独立运行时清理当前本地会话。
@@ -84,13 +90,17 @@ refreshOverview()
         </div>
       </div>
       <div class="role-picker">
-        <el-tag type="info" effect="plain">{{ useMock ? "演示数据" : "已连接后端" }}</el-tag>
+        <el-tag type="info" effect="plain">
+          {{ clientMode ? "后端接口" : useMock ? "演示数据" : "已连接后端" }}
+        </el-tag>
         <span>当前身份</span>
         <el-select v-if="useMock" v-model="role" style="width: 250px">
           <el-option v-for="item in roles" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
         <strong v-else>{{ roleLabel }}</strong>
-        <el-button v-if="!isMicroApp" link @click="logout">退出登录</el-button>
+        <el-button v-if="!isMicroApp && !clientMode" link @click="logout">
+          退出登录
+        </el-button>
       </div>
     </div>
 
@@ -105,12 +115,16 @@ refreshOverview()
         <el-tab-pane label="文档库" name="documents" lazy>
           <DocumentsTab v-if="activeTab === 'documents'" :key="role" :role="role" :initial-source="route.query.source === 'experience' ? '经验成果库' : 'all'" @changed="refreshOverview" />
         </el-tab-pane>
-        <el-tab-pane name="todos" lazy>
-          <template #label>待办 <el-badge v-if="overview?.todoCount" :value="overview.todoCount" /></template>
-          <TodosTab v-if="activeTab === 'todos'" :key="role" :role="role" @open-unit="openUnit" @changed="refreshOverview" />
+        <el-tab-pane name="todos" lazy :disabled="clientMode">
+          <template #label>
+            待办 <el-badge v-if="overview?.todoCount" :value="overview.todoCount" />
+          </template>
+          <el-empty v-if="clientMode" description="后端暂未提供完整待办列表接口" />
+          <TodosTab v-else-if="activeTab === 'todos'" :key="role" :role="role" @open-unit="openUnit" @changed="refreshOverview" />
         </el-tab-pane>
-        <el-tab-pane label="运营" name="operations" lazy>
-          <OperationsTab v-if="activeTab === 'operations'" :key="role" :role="role" @changed="refreshOverview" @open-todos="switchTab('todos')" @open-units="selectedUnitId = ''; switchTab('units')" @open-unit="openUnit" @open-share="openShare" />
+        <el-tab-pane label="运营" name="operations" lazy :disabled="clientMode">
+          <el-empty v-if="clientMode" description="后端暂未提供完整运营接口" />
+          <OperationsTab v-else-if="activeTab === 'operations'" :key="role" :role="role" @changed="refreshOverview" @open-todos="switchTab('todos')" @open-units="selectedUnitId = ''; switchTab('units')" @open-unit="openUnit" @open-share="openShare" />
         </el-tab-pane>
       </el-tabs>
     </el-card>
@@ -175,8 +189,14 @@ refreshOverview()
     font-weight: 700;
   }
 
-  .role-picker { gap: 10px; color: #425570; font-size: 13px; }
-  .role-picker :deep(.kb-select__wrapper) { min-height: 36px; }
+  .role-picker {
+    gap: 10px;
+    color: #425570;
+    font-size: 13px;
+  }
+  .role-picker :deep(.kb-select__wrapper) {
+    min-height: 36px;
+  }
 
   .tabs-card,
   .business-tabs {
@@ -225,7 +245,9 @@ refreshOverview()
     overflow: hidden;
   }
 
-  .business-tabs.fixed-list-active :deep(.kb-tab-pane) { min-height: 0; }
+  .business-tabs.fixed-list-active :deep(.kb-tab-pane) {
+    min-height: 0;
+  }
 
   .business-tabs :deep(.kb-tab-pane) {
     min-height: 100%;
@@ -235,9 +257,19 @@ refreshOverview()
     margin-bottom: 18px;
   }
 
-  .business-tabs :deep(.kb-tabs__item) { height: 46px; color: #526581; font-size: 15px; }
-  .business-tabs :deep(.kb-tabs__item.is-active) { color: #2455c8; font-weight: 700; }
-  .business-tabs :deep(.kb-tabs__active-bar) { height: 3px; border-radius: 3px; }
+  .business-tabs :deep(.kb-tabs__item) {
+    height: 46px;
+    color: #526581;
+    font-size: 15px;
+  }
+  .business-tabs :deep(.kb-tabs__item.is-active) {
+    color: #2455c8;
+    font-weight: 700;
+  }
+  .business-tabs :deep(.kb-tabs__active-bar) {
+    height: 3px;
+    border-radius: 3px;
+  }
 }
 
 .tab-placeholder {
@@ -249,7 +281,8 @@ refreshOverview()
 }
 
 @media (max-width: 900px) {
-  .knowledge-base-page .tabs-card :deep(.kb-card__body) { padding: 12px 14px 18px; }
+  .knowledge-base-page .tabs-card :deep(.kb-card__body) {
+    padding: 12px 14px 18px;
+  }
 }
-
 </style>

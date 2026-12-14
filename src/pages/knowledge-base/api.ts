@@ -1,15 +1,21 @@
 import type { AxiosRequestConfig } from "axios"
 import type { CreateUnitInput, DocumentFilters, DocumentStatistics, DocumentView, Factor, KnowledgeDocument, KnowledgeType, LibrarySummary, OperationsData, Page, PermissionData, PermissionUser, QaActionInput, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitActionInput, UnitFilterOptions, UnitFilters, UnitPage, UnitTypeCode, UnitView, UploadDocumentInput } from "./types"
 import { request } from "@/http/axios"
+import * as clientAdapter from "./client/adapter"
+import { originalPath } from "./client/api"
+import { downloadBlob } from "./client/http"
 import { unitFilterOptions } from "./constants"
 import * as mock from "./mock"
 
+export const clientMode = clientAdapter.clientMode
+
 /** 独立开发模式走本地后端；演示与子应用模式仍可使用本地 Mock。 */
 const useMock = import.meta.env.VITE_KB_MOCK !== "false"
-export const mockDocuments = useMock
+export const mockDocuments = !clientMode && useMock
 
 /** Mock 与后端使用相同的业务响应结构。 */
 function call<T>(config: AxiosRequestConfig, local: () => Promise<ApiResponseData<T>>) {
+  if (clientMode) return clientAdapter.legacyRequest<T>(config)
   return useMock ? local() : request<ApiResponseData<T>>(config)
 }
 
@@ -20,40 +26,62 @@ function localPage<T>(items: T[], page = 1, pageSize = 10): ApiResponseData<Page
 }
 
 // 概览、分类和文档模板数据。
-export const getOverview = (role: RoleCode) => call<{ unitCount: number, documentCount: number, todoCount: number, scope: string }>(
-  { url: "knowledge/overview", method: "get" }, async () => {
-    const { data: { libraries: _libraries, ...data }, ...response } = await mock.getOverviewApi(role)
-    return { ...response, data }
-  }
-)
+export function getOverview(role: RoleCode) {
+  return call<{ unitCount: number, documentCount: number, todoCount: number, scope: string }>(
+    { url: "knowledge/overview", method: "get" },
+    async () => {
+      const { data: { libraries: _libraries, ...data }, ...response } = await mock.getOverviewApi(role)
+      return { ...response, data }
+    }
+  )
+}
 
-export const getLibraries = (role: RoleCode, page = 1) => call<Page<LibrarySummary>>(
-  { url: "knowledge/libraries/list-page", method: "post", data: { page, pageSize: 10 } }, async () => localPage((await mock.getOverviewApi(role)).data.libraries, page)
-)
+export function getLibraries(role: RoleCode, page = 1) {
+  return call<Page<LibrarySummary>>(
+    { url: "knowledge/libraries/list-page", method: "post", data: { page, pageSize: 10 } },
+    async () => localPage((await mock.getOverviewApi(role)).data.libraries, page)
+  )
+}
 
-export const getSampleQuestions = (page = 1) => call<Page<string>>(
-  { url: "knowledge/questions/samples/list-page", method: "post", data: { page, pageSize: 20 } }, async () => localPage((await mock.getQuestionsApi()).data, page, 20)
-)
+export function getSampleQuestions(page = 1) {
+  return call<Page<string>>(
+    { url: "knowledge/questions/samples/list-page", method: "post", data: { page, pageSize: 20 } },
+    async () => localPage((await mock.getQuestionsApi()).data, page, 20)
+  )
+}
 
-export const getSampleFiles = (page = 1) => call<Page<SampleFile>>(
-  { url: "knowledge/documents/sample-files/list-page", method: "post", data: { page, pageSize: 10 } }, async () => localPage((await mock.getSampleFilesApi()).data, page)
-)
+export function getSampleFiles(page = 1) {
+  return call<Page<SampleFile>>(
+    { url: "knowledge/documents/sample-files/list-page", method: "post", data: { page, pageSize: 10 } },
+    async () => localPage((await mock.getSampleFilesApi()).data, page)
+  )
+}
 
-export const getTaxonomy = () => call<Record<string, string[]>>(
-  { url: "knowledge/taxonomy", method: "get" }, mock.getTaxonomyApi
-)
+export function getTaxonomy() {
+  return call<Record<string, string[]>>(
+    { url: "knowledge/taxonomy", method: "get" },
+    mock.getTaxonomyApi
+  )
+}
 
-export const getDocumentTypeTemplates = () => call<Record<string, KnowledgeType[]>>(
-  { url: "knowledge/taxonomy/document-templates", method: "get" }, mock.getDocumentTypeTemplatesApi
-)
+export function getDocumentTypeTemplates() {
+  return call<Record<string, KnowledgeType[]>>(
+    { url: "knowledge/taxonomy/document-templates", method: "get" },
+    mock.getDocumentTypeTemplatesApi
+  )
+}
 
-export const manageTaxonomy = (input: TaxonomyActionInput) => call<Record<string, string[]>>(
-  { url: "knowledge/taxonomy/actions", method: "post", data: input }, () => mock.manageTaxonomyApi(input)
-)
+export function manageTaxonomy(input: TaxonomyActionInput) {
+  return call<Record<string, string[]>>(
+    { url: "knowledge/taxonomy/actions", method: "post", data: input },
+    () => mock.manageTaxonomyApi(input)
+  )
+}
 
 // 知识单元查询和操作。
 let filterOptionsRequest: Promise<ApiResponseData<UnitFilterOptions>> | undefined
 export function getUnitFilterOptions() {
+  if (clientMode) return Promise.resolve(clientAdapter.result(clientAdapter.clientFilterOptions))
   if (!filterOptionsRequest) {
     filterOptionsRequest = call<UnitFilterOptions>(
       { url: "knowledge/units/filter-options", method: "get" },
@@ -63,19 +91,23 @@ export function getUnitFilterOptions() {
       if (!options?.unitType?.length || !options.libraryScope?.length || !options.qualityLevel?.length || !options.unitSource?.length || !options.unitStage?.length)
         throw new Error("知识枚举未配置完整")
       return response
-    }).catch((error) => { filterOptionsRequest = undefined; throw error })
+    }).catch((error) => {
+      filterOptionsRequest = undefined
+      throw error
+    })
   }
   return filterOptionsRequest
 }
 
 export async function getKnowledgeUnits(filters: UnitFilters): Promise<ApiResponseData<UnitPage>> {
+  if (clientMode) return clientAdapter.listUnits(filters)
   const { role, ...data } = filters
   if (!useMock) return request<ApiResponseData<UnitPage>>({ url: "knowledge/units/list-page", method: "post", data })
   const selectedType = unitFilterOptions.unitType.find(option => option.code === filters.type)?.storedValue
   const selectedSource = unitFilterOptions.unitSource.find(option => option.code === filters.source)?.storedValue
   const all = (await mock.getKnowledgeUnitsApi({ ...filters, type: "all", source: filters.source === "all" ? "all" : selectedSource })).data
   const counts: UnitPage["counts"] = {}
-  all.forEach(unit => {
+  all.forEach((unit) => {
     const code = unitFilterOptions.unitType.find(option => option.storedValue === unit.type)?.code as UnitTypeCode | undefined
     if (code) counts[code] = (counts[code] || 0) + 1
   })
@@ -90,11 +122,15 @@ export async function getKnowledgeUnits(filters: UnitFilters): Promise<ApiRespon
   }
 }
 
-export const getKnowledgeUnit = (id: string, role: RoleCode) => call<UnitView>(
-  { url: `knowledge/units/${encodeURIComponent(id)}/detail`, method: "post" }, () => mock.getKnowledgeUnitApi(id, role)
-)
+export function getKnowledgeUnit(id: string, role: RoleCode) {
+  return call<UnitView>(
+    { url: `knowledge/units/${encodeURIComponent(id)}/detail`, method: "post" },
+    () => mock.getKnowledgeUnitApi(id, role)
+  )
+}
 
-export const createKnowledgeUnit = async (input: Omit<CreateUnitInput, "type"> & { type: UnitTypeCode }) => {
+export async function createKnowledgeUnit(input: Omit<CreateUnitInput, "type"> & { type: UnitTypeCode }) {
+  if (clientMode) return clientAdapter.unavailable("原自由正文录入，请使用结构化录入表单")
   const { role, ...data } = input
   if (useMock) {
     const type = unitFilterOptions.unitType.find(option => option.code === input.type)?.storedValue as KnowledgeType | undefined
@@ -104,32 +140,41 @@ export const createKnowledgeUnit = async (input: Omit<CreateUnitInput, "type"> &
   return request<ApiResponseData<UnitView>>({ url: "knowledge/units/add", method: "post", data })
 }
 
-export const runKnowledgeAction = (input: UnitActionInput) => {
+export function runKnowledgeAction(input: UnitActionInput) {
   const { role, id, ...data } = input
   return call<UnitView>({ url: `knowledge/units/${encodeURIComponent(id)}/actions`, method: "post", data }, () => mock.runKnowledgeActionApi(input))
 }
 
-export const getDocuments = (filters: DocumentFilters) => {
+export function getDocuments(filters: DocumentFilters) {
   const { role, ...data } = filters
   return call<Page<DocumentView>>({ url: "knowledge/documents/list-page", method: "post", data: { page: 1, pageSize: 10, ...data } }, async () => localPage((await mock.getDocumentsApi(filters)).data, filters.page, filters.pageSize))
 }
 
-export const getDocumentStatistics = (role: RoleCode) => call<DocumentStatistics>(
-  { url: "knowledge/documents/statistics", method: "get" }, () => mock.getDocumentStatisticsApi(role)
-)
+export function getDocumentStatistics(role: RoleCode) {
+  return call<DocumentStatistics>(
+    { url: "knowledge/documents/statistics", method: "get" },
+    () => mock.getDocumentStatisticsApi(role)
+  )
+}
 
 // 演示文档的关联知识来自同一份演示数据，避免混入后端知识。
 export function getDocumentKnowledgeUnits(role: RoleCode) {
   return mock.getKnowledgeUnitsApi({ role })
 }
 
-export const getDocument = (id: string, role: RoleCode) => call<KnowledgeDocument>(
-  { url: `knowledge/documents/${encodeURIComponent(id)}/detail`, method: "post" }, () => mock.getDocumentApi(id, role)
-)
+export function getDocument(id: string, role: RoleCode) {
+  return call<KnowledgeDocument>(
+    { url: `knowledge/documents/${encodeURIComponent(id)}/detail`, method: "post" },
+    () => mock.getDocumentApi(id, role)
+  )
+}
 
-export const requestDocumentAccess = (id: string, role: RoleCode) => call<string>(
-  { url: `knowledge/documents/${encodeURIComponent(id)}/access-requests`, method: "post" }, () => mock.requestDocumentAccessApi(id, role)
-)
+export function requestDocumentAccess(id: string, role: RoleCode) {
+  return call<string>(
+    { url: `knowledge/documents/${encodeURIComponent(id)}/access-requests`, method: "post" },
+    () => mock.requestDocumentAccessApi(id, role)
+  )
+}
 
 /** 省级文档拥有方处理跨省查看申请；sourceId 为“申请角色:文档 ID”。 */
 export function decideDocumentAccess(sourceId: string, granted: boolean, reason?: string) {
@@ -150,69 +195,95 @@ export function uploadDocument(input: UploadDocumentInput, file?: File) {
 }
 
 /** 从后端下载已上传文档的原文件。 */
-export const downloadDocument = (id: string) => request<Blob>({ url: `knowledge/documents/${encodeURIComponent(id)}/file/download`, method: "post", responseType: "blob" })
+export const downloadDocument = (id: string) => clientMode ? downloadBlob(originalPath(id)) : request<Blob>({ url: `knowledge/documents/${encodeURIComponent(id)}/file/download`, method: "post", responseType: "blob" })
 
-export const syncPublishedDocuments = (role: RoleCode) => call<number>(
-  { url: "knowledge/documents/sync-published", method: "post" }, () => mock.syncPublishedDocumentsApi(role)
-)
+export function syncPublishedDocuments(role: RoleCode) {
+  return call<number>(
+    { url: "knowledge/documents/sync-published", method: "post" },
+    () => mock.syncPublishedDocumentsApi(role)
+  )
+}
 
-export const startExtraction = (id: string, role: RoleCode, selectedTypes?: KnowledgeType[]) => call<KnowledgeDocument>(
-  { url: `knowledge/documents/${encodeURIComponent(id)}/extractions`, method: "post", data: { selectedTypes }, timeout: 160000 },
-  () => mock.startExtractionApi(id, role, selectedTypes)
-)
+export function startExtraction(id: string, role: RoleCode, selectedTypes?: KnowledgeType[]) {
+  return call<KnowledgeDocument>(
+    { url: `knowledge/documents/${encodeURIComponent(id)}/extractions`, method: "post", data: { selectedTypes }, timeout: 160000 },
+    () => mock.startExtractionApi(id, role, selectedTypes)
+  )
+}
 
-export const reviewCandidate = (input: { documentId: string, candidateId: string, role: RoleCode, action: "confirm" | "discard" | "undo", content?: string, reason?: string }) => {
+export function reviewCandidate(input: { documentId: string, candidateId: string, role: RoleCode, action: "confirm" | "discard" | "undo", content?: string, reason?: string }) {
   const { role, documentId, candidateId, ...data } = input
   return call<KnowledgeDocument>({ url: `knowledge/documents/${encodeURIComponent(documentId)}/candidates/${encodeURIComponent(candidateId)}`, method: "post", data }, () => mock.reviewCandidateApi(input))
 }
 
-export const completeExtraction = (id: string, role: RoleCode) => call<number>(
-  { url: `knowledge/documents/${encodeURIComponent(id)}/complete`, method: "post" }, () => mock.completeExtractionApi(id, role)
-)
+export function completeExtraction(id: string, role: RoleCode) {
+  return call<number>(
+    { url: `knowledge/documents/${encodeURIComponent(id)}/complete`, method: "post" },
+    () => mock.completeExtractionApi(id, role)
+  )
+}
 
-export const askQuestion = (question: string, role: RoleCode) => call<QaResult>(
-  { url: "knowledge/qa/ask", method: "post", data: { question } }, () => mock.askQuestionApi(question, role)
-)
+export function askQuestion(question: string, role: RoleCode) {
+  return call<QaResult>(
+    { url: "knowledge/qa/ask", method: "post", data: { question } },
+    () => mock.askQuestionApi(question, role)
+  )
+}
 
-export const runQaAction = (input: QaActionInput) => {
+export function runQaAction(input: QaActionInput) {
   const { role, ...data } = input
   return call<{ evaluationCount: number }>({ url: "knowledge/qa/actions", method: "post", data }, () => mock.runQaActionApi(input))
 }
 
-export const getTodos = (role: RoleCode, page = 1, pageSize = 10) => call<Page<TodoItem>>(
-  { url: "knowledge/todos/list-page", method: "post", data: { page, pageSize } }, async () => localPage((await mock.getTodosApi(role)).data, page, pageSize)
-)
+export function getTodos(role: RoleCode, page = 1, pageSize = 10) {
+  return call<Page<TodoItem>>(
+    { url: "knowledge/todos/list-page", method: "post", data: { page, pageSize } },
+    async () => localPage((await mock.getTodosApi(role)).data, page, pageSize)
+  )
+}
 
-export const handleExpertMention = (input: { role: RoleCode, reply?: string, transfer?: string[] }) => call<{ reply?: string, transfer?: string[] }>(
-  { url: "knowledge/todos/expert-mention", method: "post", data: input }, () => mock.handleExpertMentionApi(input)
-)
+export function handleExpertMention(input: { role: RoleCode, reply?: string, transfer?: string[] }) {
+  return call<{ reply?: string, transfer?: string[] }>(
+    { url: "knowledge/todos/expert-mention", method: "post", data: input },
+    () => mock.handleExpertMentionApi(input)
+  )
+}
 
-export const resolveTag = (input: { role: RoleCode, name: string, action: "confirm" | "merge", target?: string }) => call<string>(
-  { url: `knowledge/taxonomy/tags/${encodeURIComponent(input.name)}/decision`, method: "post", data: input },
-  () => mock.resolveTagApi(input)
-)
+export function resolveTag(input: { role: RoleCode, name: string, action: "confirm" | "merge", target?: string }) {
+  return call<string>(
+    { url: `knowledge/taxonomy/tags/${encodeURIComponent(input.name)}/decision`, method: "post", data: input },
+    () => mock.resolveTagApi(input)
+  )
+}
 
-export const completeSupplement = (input: { id: string, role: RoleCode, content: string }) => call<string>(
-  { url: `knowledge/qa/supplements/${encodeURIComponent(input.id)}/complete`, method: "post", data: { content: input.content } },
-  () => mock.completeSupplementApi(input)
-)
+export function completeSupplement(input: { id: string, role: RoleCode, content: string }) {
+  return call<string>(
+    { url: `knowledge/qa/supplements/${encodeURIComponent(input.id)}/complete`, method: "post", data: { content: input.content } },
+    () => mock.completeSupplementApi(input)
+  )
+}
 
-export const confirmSupplement = (input: { id: string, role: RoleCode, content: string }) => call<string>(
-  { url: `knowledge/qa/supplements/${encodeURIComponent(input.id)}/confirm`, method: "post", data: { content: input.content } },
-  () => mock.confirmSupplementApi(input)
-)
+export function confirmSupplement(input: { id: string, role: RoleCode, content: string }) {
+  return call<string>(
+    { url: `knowledge/qa/supplements/${encodeURIComponent(input.id)}/confirm`, method: "post", data: { content: input.content } },
+    () => mock.confirmSupplementApi(input)
+  )
+}
 
-export const handleAccess = (input: { role: RoleCode, key: string, granted: boolean, reason?: string }) => {
+export function handleAccess(input: { role: RoleCode, key: string, granted: boolean, reason?: string }) {
   const { role, ...data } = input
   return call<string>({ url: `knowledge/access-requests/${encodeURIComponent(input.key)}/decision`, method: "post", data }, () => mock.handleAccessApi(input))
 }
 
-export const getOperations = (role: RoleCode) => call<Pick<OperationsData, "kpis" | "taxonomy" | "home">>(
-  { url: "knowledge/operations", method: "get" }, async () => {
-    const { data: { kpis, taxonomy, home }, ...response } = await mock.getOperationsApi(role)
-    return { ...response, data: { kpis, taxonomy, home } }
-  }
-)
+export function getOperations(role: RoleCode) {
+  return call<Pick<OperationsData, "kpis" | "taxonomy" | "home">>(
+    { url: "knowledge/operations", method: "get" },
+    async () => {
+      const { data: { kpis, taxonomy, home }, ...response } = await mock.getOperationsApi(role)
+      return { ...response, data: { kpis, taxonomy, home } }
+    }
+  )
+}
 
 type OperationList = "rank" | "tasks" | "extensions" | "taxonomyVersions" | "typeRequests" | "reminders" | "rules"
 export function getOperationList<K extends OperationList>(list: K, role: RoleCode, page = 1, filters?: { status?: string, exclude?: string }) {
@@ -224,34 +295,52 @@ export function getOperationList<K extends OperationList>(list: K, role: RoleCod
       const ownLib = { fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" }[role]
       const items = list === "extensions"
         ? data.extensions.filter(item => (role === "hq" || role === "ex" || item.prov === ownLib)
-            && (!filters?.status || item.st === filters.status)
-            && (!filters?.exclude || item.t !== filters.exclude))
+          && (!filters?.status || item.st === filters.status)
+          && (!filters?.exclude || item.t !== filters.exclude))
         : data[list] || []
       return localPage(items as Item[], page)
     }
   )
 }
 
-export const runOperationTask = (id: string, role: RoleCode) => call<string>(
-  { url: `knowledge/operations/tasks/${encodeURIComponent(id)}/run`, method: "post" }, () => mock.runOperationTaskApi(id, role)
-)
+export function runOperationTask(id: string, role: RoleCode) {
+  return call<string>(
+    { url: `knowledge/operations/tasks/${encodeURIComponent(id)}/run`, method: "post" },
+    () => mock.runOperationTaskApi(id, role)
+  )
+}
 
-export const getPermissions = () => call<PermissionData>(
-  { url: "knowledge/permissions", method: "get" }, () => mock.getPermissionsApi()
-)
+export function getPermissions() {
+  return call<PermissionData>(
+    { url: "knowledge/permissions", method: "get" },
+    () => mock.getPermissionsApi()
+  )
+}
 
-export const togglePermission = (role: RoleCode, roleId: string, group: "funcs" | "libs" | "orgs" | "flows", label: string) => call<PermissionData>(
-  { url: "knowledge/permissions/toggle", method: "post", data: { roleId, group, label } }, () => mock.togglePermissionApi(role, roleId, group, label)
-)
+export function togglePermission(role: RoleCode, roleId: string, group: "funcs" | "libs" | "orgs" | "flows", label: string) {
+  return call<PermissionData>(
+    { url: "knowledge/permissions/toggle", method: "post", data: { roleId, group, label } },
+    () => mock.togglePermissionApi(role, roleId, group, label)
+  )
+}
 
-export const savePermissionUser = (role: RoleCode, user: PermissionUser & { reason?: string }) => call<PermissionData>(
-  { url: "knowledge/permissions/users/save", method: "post", data: user }, () => mock.savePermissionUserApi(role, user)
-)
+export function savePermissionUser(role: RoleCode, user: PermissionUser & { reason?: string }) {
+  return call<PermissionData>(
+    { url: "knowledge/permissions/users/save", method: "post", data: user },
+    () => mock.savePermissionUserApi(role, user)
+  )
+}
 
-export const revokePermissionUser = (role: RoleCode, id: string) => call<PermissionData>(
-  { url: "knowledge/permissions/users/revoke", method: "post", data: { id } }, () => mock.revokePermissionUserApi(role, id)
-)
+export function revokePermissionUser(role: RoleCode, id: string) {
+  return call<PermissionData>(
+    { url: "knowledge/permissions/users/revoke", method: "post", data: { id } },
+    () => mock.revokePermissionUserApi(role, id)
+  )
+}
 
-export const getFactors = (page = 1) => call<Page<Factor>>(
-  { url: "knowledge/factors/list-page", method: "post", data: { page, pageSize: 10 } }, async () => localPage((await mock.getFactorsApi()).data, page)
-)
+export function getFactors(page = 1) {
+  return call<Page<Factor>>(
+    { url: "knowledge/factors/list-page", method: "post", data: { page, pageSize: 10 } },
+    async () => localPage((await mock.getFactorsApi()).data, page)
+  )
+}

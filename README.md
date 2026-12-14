@@ -4,52 +4,59 @@ Vue 3 + Element Plus 知识库子应用。业务页面集中在 `src/pages/knowl
 
 ## 本地开发
 
-建议 Node.js 22、pnpm 10.28.0。
+使用 pnpm 10.28.0。项目通过 `.npmrc` 固定检查运行时为 Node.js 22.22.1，首次运行 pnpm 命令会自动下载并缓存该版本，无需切换机器全局 Node。
 
 ```bash
 npx pnpm@10.28.0 install
 npx pnpm@10.28.0 dev
 ```
 
-独立运行支持以下模式，默认 `pnpm dev` 启动 Mock：
+当前版本全部运行入口使用后端接口，默认 `pnpm dev` 启动后端接口接入模式：
 
 ```bash
-pnpm dev:mock    # 本地 Mock，不请求后端；账号：admin / 12345678
-pnpm dev:local   # 本地后端，通过 /api 代理到 127.0.0.1:3000
-pnpm dev:java    # 本地 Java 后端，通过 /api 代理到 127.0.0.1:8080
-pnpm dev:server  # 服务器真实后端：https://120.46.206.202/api/
+pnpm dev:client  # 后端接口，默认同源 /api/v1/knowledge
 ```
 
-连接真实后端时使用以下账号；密码以对应后端环境的配置为准，不使用 Mock 演示密码。
+旧的 dev:mock/dev:local/dev:java/dev:server 命令作为后端接口模式的兼容别名保留，不再请求自有 Node、Java 或 Mock。
 
-| 账号 | 身份 | 角色代码 |
-| --- | --- | --- |
-| `admin` | 国网总部知识运营组 | `hq` |
-| `admin01` | 福建泉州市公司分析专责 | `qz` |
-| `admin02` | 福建省公司分析专责 | `fj` |
-| `admin03` | 蒙东赤峰市公司分析专责 | `cf` |
-| `admin04` | 蒙东省公司分析专责 | `md` |
-| `admin05` | 柔性专家 | `ex` |
+浏览器沿用平台登录会话，服务令牌及组织身份由可信网关注入；不调用自有账号密码登录。开发联调可在本地 `.env.local` 设置 `VITE_CLIENT_PROXY_TARGET=https://实际后端网关源站`，再重启 Vite。没有配置时照常同源请求并报错，不阻拦页面操作，也不回退旧服务器。
 
-部署构建默认使用服务器真实后端：
+部署构建默认使用同源后端接口：
 
 ```bash
-npx pnpm@10.28.0 build          # 独立站点 dist/，连接服务器真实后端
+npx pnpm@10.28.0 build          # 独立站点 dist/，请求同源后端网关
 npx pnpm@10.28.0 build:micro    # single-spa 子应用 dist-micro/
 npx pnpm@10.28.0 exec vitest run
 ```
 
-主应用接入、会话字段、路由和部署要求见 [主应用接入说明](docs/主应用接入.md)。接口接入见 [知识库接口草案](docs/知识库接口草案.md)。
-服务器发布步骤见 [前端部署](docs/前端部署.md)。
+## 文档
+
+当前维护以下三份文档：
+
+| 文档                                         | 用途                                                      |
+| -------------------------------------------- | --------------------------------------------------------- |
+| [后端接口接入](docs/后端接口接入.md)         | 本地启动、部署、平台会话、当前能力及限制                  |
+| [后端接口补充需求](docs/后端接口补充需求.md) | 发给后端：知识/文档库缺少的接口、参数、返回字段和验收场景 |
+| [主应用接入](docs/主应用接入.md)             | single-spa / SystemJS 挂载、资源与路由约定                |
+
+历史更新、原型分析、自有接口草案及重复清单统一移入 [docs/archive](docs/archive/)，仅保留历史参考，不作为当前启动、部署或接口契约依据。
+
+## 提交检查
+
+提交钩子先运行 `pnpm exec lint-staged`，再运行 `pnpm run typecheck`。使用项目本地依赖和固定 Node，避免 IDE/终端选择旧 Node 后出现 ESLint 运行错误。
+
+lint-staged 只检查支持的代码、样式和文档格式；`.env` 不交给 ESLint，自动生成的 `types/auto` 和历史文档 `docs/archive` 不参与格式化。其余代码校验规则继续生效。
+
+如果提交失败，先按报错修复，再用 `pnpm exec lint-staged` 和 `pnpm run typecheck` 验证。lint-staged 失败时会还原该次自动修复，不能靠重复提交消除不可自动修复的错误。
 
 ## 目录
 
-- `src/pages/knowledge-base`：智能问答、知识、文档库、待办、运营及新增、上传流程
-- `src/auth/session.ts`：主应用会话和本地演示登录的适配点
-- `src/router/index.ts`：仅保留知识库与登录路由
-- `src/http/axios.ts`：知识库接口请求与令牌注入
+- `src/pages/knowledge-base/client`：后端类型、接口、适配层及审核流程；独立替代页面未用于当前路由
+- `src/auth/session.ts`：平台会话读取；其中旧独立登录方法只作历史兼容
+- `src/router/index.ts`：保留原知识库页面，业务请求由后端适配层接管；旧登录地址重定向知识库
+- `src/pages/knowledge-base/client/http.ts`：后端请求、错误编号、Cookie和下载处理
 - `src/main.ts`：独立站点入口
 - `src/micro.ts`：single-spa 生命周期入口
 - `src/styles`：Element Plus 的 `kb` 样式命名空间及页面基础样式
 
-项目保留原底座的 MIT 许可证，来源说明见 [项目底座说明](docs/项目底座说明.md)。
+项目最初基于 [un-pany/v3-admin-vite](https://github.com/un-pany/v3-admin-vite) 开发（原始版本 `c2c895d71d571e9c18c2453fa85469a479c79fc6`），保留其 MIT 许可证，见 [LICENSE](LICENSE)。
