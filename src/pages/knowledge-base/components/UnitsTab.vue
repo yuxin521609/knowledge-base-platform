@@ -3,8 +3,11 @@ import type { RoleCode, UnitAction, UnitFilterOptions, UnitTypeCode, UnitView } 
 import { ChatDotRound, Connection, DataAnalysis, Document, Grid, Operation, Share } from "@element-plus/icons-vue"
 import { useRouter } from "vue-router"
 import { clientMode, getKnowledgeUnit, getKnowledgeUnits, getUnitFilterOptions, runKnowledgeAction } from "../api"
+import { candidateView } from "../client/adapter"
+import CandidateReviewActions from "../client/CandidateReviewActions.vue"
 import { hostIdentity } from "../client/display"
 import { errorText } from "../client/http"
+import { useKnowledgeReview } from "../client/useKnowledgeReview"
 import { useLibraryOptions } from "../client/useLibraryOptions"
 import { confirmAction } from "../confirm"
 import { actionLabels } from "../constants"
@@ -20,6 +23,9 @@ const loading = ref(false)
 const queryError = ref("")
 const listHost = ref<HTMLElement>()
 const units = ref<UnitView[]>([])
+const reviews = useKnowledgeReview(clientMode)
+const candidateUnits = computed(() => reviews.documents.value.flatMap(doc => (doc.candidates || []).filter(item => !item.published).map(item => candidateView(doc, item))))
+const visibleUnits = computed(() => clientMode ? [...candidateUnits.value.filter(unit => !appliedKeyword.value || `${unit.title} ${unit.content} ${unit.src} ${unit.by}`.includes(appliedKeyword.value)), ...units.value] : units.value)
 const total = ref(0)
 const counts = ref<Partial<Record<UnitTypeCode, number>>>({})
 const currentPage = ref(1)
@@ -157,6 +163,7 @@ async function loadPage(pageNumber = 1, explicitSearch = false) {
 }
 
 function refresh() {
+  void reviews.load()
   return loadPage(1)
 }
 function changePageSize(size: number) {
@@ -166,6 +173,7 @@ function changePageSize(size: number) {
 }
 function search() {
   appliedKeyword.value = keyword.value.trim()
+  void reviews.load()
   void loadPage(1, true)
 }
 function resetFilters() {
@@ -286,7 +294,7 @@ watch(() => props.selectedId, (id) => {
 
 <template>
   <!-- 筛选区、分页知识列表和共享范围选择由当前 Tab 自行维护。 -->
-  <div v-loading="loading || (!filterOptions.unitType.length && !enumsError)" class="units-tab-layout">
+  <div v-loading="loading || reviews.loading.value || (!filterOptions.unitType.length && !enumsError)" class="units-tab-layout">
     <div class="module-heading">
       <div><span class="heading-mark" /><h2>知识单元</h2></div><div class="heading-actions">
         <el-button :disabled="clientMode" @click="showUnconfigured()">
@@ -346,15 +354,21 @@ watch(() => props.selectedId, (id) => {
     <div class="kb-sec kb-sec--list">
       <div class="kb-sec-hd">
         <span class="t">知识列表</span>
+        <el-button v-if="clientMode" class="review-refresh" link :loading="reviews.loading.value" @click="reviews.load">
+          刷新审核状态
+        </el-button>
       </div>
       <p v-if="queryError" role="alert" class="kb-query-error">
         {{ queryError }}
       </p>
-      <div v-if="units.length && filterOptions.unitType.length" ref="listHost" class="kb-list">
-        <article v-for="unit in units" :key="unit.id" class="kb-unit" :data-id="unit.id">
+      <p v-if="clientMode && reviews.error.value" role="alert" class="kb-query-error">
+        审核材料读取失败：{{ reviews.error.value }}
+      </p>
+      <div v-if="visibleUnits.length && filterOptions.unitType.length" ref="listHost" class="kb-list">
+        <article v-for="unit in visibleUnits" :key="unit.id" class="kb-unit" :data-id="unit.id">
           <span class="kb-ribbon" :style="ribbonStyle(unit)">{{ unit.client?.status || knowledgeStatus(unit) }}</span>
           <div class="kb-uhead">
-            <span class="unit-type" :data-type="unit.type">{{ typeNames[unit.type] }}<template v-if="knowledgeSubtype(unit)"> · {{ knowledgeSubtype(unit) }}</template></span>
+            <span class="unit-type" :data-type="unit.type">{{ unit.client?.review ? unit.client.review.candidate.knowledge_type || unit.client.review.candidate.effective_category?.path[0] || unit.client.review.candidate.category_path?.[0] || '类型未提供' : typeNames[unit.type] }}<template v-if="knowledgeSubtype(unit)"> · {{ knowledgeSubtype(unit) }}</template></span>
             <strong class="kb-utitle">{{ unit.title }}</strong>
             <span class="unit-source" :style="sourceStyle(unit)">{{ unit.client?.source || knowledgeSource(unit) }}</span>
             <span class="unit-library" :data-tone="libraryTone(unit)">{{ libraryName(unit) }}</span>
@@ -410,8 +424,9 @@ watch(() => props.selectedId, (id) => {
                 取消
               </el-button>
             </template>
+            <CandidateReviewActions v-else-if="unit.client?.review" :document="unit.client.review.document" :candidate="unit.client.review.candidate" @refreshed="reviews.update" @changed="emit('changed')" />
             <template v-else>
-              <el-button v-if="hasReview(unit)" class="kb-list-action kb-list-action--secondary" @click="emit('openTodos')">
+              <el-button v-if="!clientMode && hasReview(unit)" class="kb-list-action kb-list-action--secondary" @click="emit('openTodos')">
                 去审核
               </el-button>
               <el-button v-for="action in cardActions(unit)" :key="action" class="kb-list-action" :class="[action === primaryAction(unit) ? 'kb-list-action--primary' : 'kb-list-action--secondary']" @click="doAction(unit, action)">
@@ -444,8 +459,8 @@ watch(() => props.selectedId, (id) => {
               <span class="unit-flow-step" :data-state="step.state">{{ step.label }}</span>
               <span v-if="!step.last" class="unit-flow-arrow">›</span>
             </template>
-            <el-button v-if="!unit.locked" :disabled="clientMode" class="kb-log-toggle" link size="small" @click="toggleLog(unit)">
-              {{ clientMode ? '流转记录（暂不可用）' : openLogId === unit.id ? '收起流转记录' : `流转记录（${unit.log.length}）` }}
+            <el-button v-if="!unit.locked" :disabled="clientMode && !unit.client?.review" class="kb-log-toggle" link size="small" @click="toggleLog(unit)">
+              {{ clientMode && !unit.client?.review ? '流转记录（暂不可用）' : openLogId === unit.id ? '收起流转记录' : `流转记录（${unit.log.length}）` }}
             </el-button>
           </div>
           <div v-if="openLogId === unit.id && !unit.locked" class="kb-uexpand unit-log">
@@ -457,11 +472,11 @@ watch(() => props.selectedId, (id) => {
       </div>
     </div>
     <div v-if="clientMode" class="unit-pagination" style="font-size:12px;color:#8e99a8">
-      {{ units.length ? `本次返回 ${units.length} 条，最多20条` : '输入关键词搜索；分类统计、库房/状态/来源筛选及全量分页暂无接口' }}
+      {{ units.length ? `本次返回 ${units.length} 条已发布检索结果，最多20条；` : '输入关键词搜索已发布知识；' }}未发布候选取自当前身份可见材料，可在列表直接审核；分类统计及全量分页暂无接口。
     </div>
     <el-pagination v-else class="unit-pagination" background :current-page="currentPage" :page-size="pageSize" :page-sizes="[10, 20, 50]" :total="total" layout="total, prev, pager, next, sizes, jumper" @current-change="loadPage" @size-change="changePageSize" />
     <el-empty v-if="enumsError" description="知识枚举加载失败" />
-    <el-empty v-else-if="!loading && !units.length" :description="queryError ? '请求失败，请检查上方错误信息' : '当前筛选条件下暂无知识单元'" />
+    <el-empty v-else-if="!loading && !reviews.loading.value && !visibleUnits.length" :description="queryError || reviews.error.value ? '请求失败，请检查上方错误信息' : '当前筛选条件下暂无知识单元'" />
     <el-dialog v-model="shareDialog" class="share-dialog" title="申请全网共享" width="min(620px, calc(100vw - 32px))" align-center append-to-body :close-on-click-modal="false">
       <div class="share-dialog-body">
         <strong class="share-target">{{ shareTitle }}</strong>
@@ -551,6 +566,9 @@ watch(() => props.selectedId, (id) => {
   display: flex;
   align-items: center;
   margin-bottom: 8px;
+}
+.review-refresh {
+  margin-left: auto;
 }
 .kb-sec-hd .t {
   position: relative;

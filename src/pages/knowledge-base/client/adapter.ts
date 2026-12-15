@@ -1,9 +1,10 @@
 import type { AxiosRequestConfig } from "axios"
 import type { DocumentFilters, DocumentView, KnowledgeType, QaActionInput, QaResult, UnitActionInput, UnitFilterOptions, UnitFilters, UnitPage, UnitView } from "../types"
-import type { Answer, Context, DocumentRecord, Fact, QaChoice } from "./types"
+import type { Answer, Candidate, Context, DocumentRecord, Fact, QaChoice } from "./types"
 import * as api from "./api"
 import { hostIdentity, libraryName } from "./display"
 import { citationPath, ClientApiError, saveDownload } from "./http"
+import { candidateStatus } from "./review"
 
 export const clientMode = !!import.meta.env.VITE_CLIENT_KNOWLEDGE_BASE
 const factCache = new Map<string, Fact>()
@@ -50,6 +51,15 @@ export async function listUnits(filters: UnitFilters): Promise<ApiResponseData<U
 }
 export function documentView(raw: DocumentRecord): DocumentView {
   return { id: raw.id, name: raw.filename, type: raw.kind, lib: libraryName(raw.workflow?.library), scene: raw.scene || "—", by: raw.workflow?.author || "—", uploadedAt: raw.created, extractedCount: raw.review_counts?.published ?? null, status: (raw.state === "uploaded" ? "待抽取" : raw.state === "published" ? "已抽取" : "待逐条校核"), size: raw.size === undefined ? "—" : `${(raw.size / 1048576).toFixed(2)} MB`, source: raw.manual ? "直接录入" : "未提供", tags: [], candidates: (raw.candidates || []).map(item => ({ id: item.id, type: typeMap[item.knowledge_type || item.effective_category?.path[0] || ""] || "事实结论", title: `${item.subject} · ${item.relation}`, content: item.object, src: item.evidence.map(entry => entry.quote).join("\n"), conf: item.confidence === undefined ? "—" : String(item.confidence), need: item.issues?.join("；") || "", status: item.published ? "confirmed" : "pending" })), locked: false, canExtract: true, hasFile: true, accessStatus: "none", client: raw }
+}
+export function candidateView(doc: DocumentRecord, item: Candidate): UnitView {
+  const category = item.effective_category?.path || item.category_path || []
+  const type = typeMap[item.knowledge_type || category[0]]
+  const singleManual = !!doc.manual && doc.candidates?.length === 1
+  const title = singleManual ? doc.manual!.title : `${item.subject} · ${item.relation}`
+  const status = candidateStatus(item)
+  const base = unitBase(`candidate:${doc.id}:${item.id}`, type || "事实结论", title, singleManual ? doc.manual!.content : `${item.subject} · ${item.relation} · ${item.object}`)
+  return { ...base, by: doc.workflow.author || "—", lib: libraryName(doc.workflow.library), scope: item.region || "—", subtype: category.slice(1).join(" / ") || "—", analysisDimension: item.time_text || "—", src: doc.filename, flowStatus: status, log: (item.decision?.history || []).map(entry => [entry.at, entry.reviewer, entry.action, entry.note || ""]), client: { status, source: doc.manual ? "直接录入" : "未提供", review: { document: doc, candidate: item } } }
 }
 export async function listDocuments(filters: DocumentFilters) {
   const raw = (await api.getDocuments()).items

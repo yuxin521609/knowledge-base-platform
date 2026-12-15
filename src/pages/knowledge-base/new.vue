@@ -208,7 +208,7 @@ async function save() {
       </button>
     </div>
     <p class="flow-hint">
-      问答确认、工具箱周期运行、八步预测法复盘会自动生成候选，进“待办”确认。
+      {{ clientMode ? '保存后进入材料详情，也可返回知识列表直接审核；审核通过后仍需发布。' : '问答确认、工具箱周期运行、八步预测法复盘会自动生成候选，进“待办”确认。' }}
     </p>
 
     <template v-if="entry === 'manual'">

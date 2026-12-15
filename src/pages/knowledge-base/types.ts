@@ -40,7 +40,7 @@ export interface KnowledgeUnit {
 }
 
 export interface UnitView extends KnowledgeUnit {
-  client?: { status: string, source?: string, similarity?: number, revision?: number, citations?: import("./client/types").Citation[] }
+  client?: { status: string, source?: string, similarity?: number, revision?: number, citations?: import("./client/types").Citation[], review?: { document: import("./client/types").DocumentRecord, candidate: import("./client/types").Candidate } }
   canAmend?: boolean
   flowStatus: string
   locked: boolean

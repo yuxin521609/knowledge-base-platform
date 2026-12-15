@@ -4,6 +4,7 @@ import { confirmAction } from "../confirm"
 import { extract, getDocument, originalPath, previewDocument, publishDocument, reviewCandidate, reviewCorrection, reviseCandidate } from "./api"
 import { dateTime, documentStates, fileSize, hostIdentity, kinds, knownCandidate, knownDocument, libraryName, stages } from "./display"
 import { ClientApiError, errorText, saveDownload } from "./http"
+import { candidateReviewOptions } from "./review"
 
 const props = defineProps<{
   id: string
@@ -145,16 +146,7 @@ async function publish() {
   }
 }
 function decisions(item: Candidate) {
-  const options = [{ value: "approved", label: item.stage === "city" ? "送省级审核" : item.stage === "hq" ? "送专家认证" : "审核通过，待发布" }, { value: "pending", label: "保持当前环节" }]
-  if (item.stage === "city")
-    options.unshift({ value: "confirm", label: "地市确认（尚未送审）" })
-  if (item.stage === "province" && doc.value?.workflow.role === "province" && item.actions?.refer)
-    options.push({ value: "expert", label: "提请专家认证" })
-  if (["province", "hq", "expert"].includes(item.stage || ""))
-    options.push({ value: "rejected", label: "退回修改" })
-  if (item.stage === doc.value?.workflow.role && !item.decision?.city_confirmed && !item.decision?.history?.some(entry => ["approved", "confirm"].includes(entry.action)))
-    options.push({ value: "discard", label: "丢弃" })
-  return item.decision?.discarded ? [{ value: "restore", label: "恢复丢弃的条目" }] : options
+  return doc.value ? candidateReviewOptions(doc.value, item) : []
 }
 function openReview(item: Candidate) {
   reviewing.value = item
