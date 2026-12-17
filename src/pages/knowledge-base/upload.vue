@@ -1,8 +1,8 @@
 <script lang="ts" setup>
 import type { Library } from "./client/types"
-import type { Candidate, KnowledgeDocument, KnowledgeType, SampleFile } from "./types"
+import type { Candidate, KnowledgeDocument, KnowledgeType } from "./types"
 import { useRoute, useRouter } from "vue-router"
-import { clientMode, completeExtraction, getDocument, getDocumentTypeTemplates, getSampleFiles, getTaxonomy, mockDocuments, reviewCandidate, startExtraction, uploadDocument } from "./api"
+import { clientMode, completeExtraction, getDocument, getDocumentTypeTemplates, mockDocuments, reviewCandidate, startExtraction, uploadDocument } from "./api"
 import { documentView } from "./client/adapter"
 import { getLibrary, upload as uploadClient } from "./client/api"
 import DocumentReview from "./client/DocumentReview.vue"
@@ -20,12 +20,10 @@ const isMock = mockDocuments
 // step：0 选择文档与模板，1 展示抽取进度，2 逐条校核候选知识。
 const step = ref(0)
 const doc = ref<KnowledgeDocument>()
-const samples = ref<SampleFile[]>([])
-const taxonomy = ref<Record<string, string[]>>({})
 const selectedFile = ref<File>()
 const fileName = ref("")
 const fileSize = ref("")
-const type = ref(clientMode ? "" : "常规报告")
+const type = ref("常规报告")
 const scenes = ref<string[]>(clientMode ? [] : ["月度运行分析"])
 const selectedTypes = ref<KnowledgeType[]>([])
 const editingId = ref("")
@@ -60,14 +58,6 @@ const currentRole = getOwnRegion()?.provinceName
 const confirmedCount = computed(() => doc.value?.candidates.filter(item => item.status === "confirmed").length || 0)
 const pendingCount = computed(() => doc.value?.candidates.filter(item => item.status === "pending").length || 0)
 
-const taxonomyError = ref("")
-getTaxonomy().then(({ data }) => {
-  taxonomy.value = data
-  if (clientMode && !fromDocument) type.value = data["文档类型"]?.[0] || ""
-}).catch((error) => {
-  taxonomyError.value = (error as Error).message
-  ElMessage.error(taxonomyError.value)
-})
 // 文档类型决定默认抽取模板；编辑已有文档时也会恢复其校核进度。
 if (!clientMode) {
   getDocumentTypeTemplates().then(({ data }) => {
@@ -75,13 +65,6 @@ if (!clientMode) {
     if (doc.value && !selectedTypes.value.length) selectedTypes.value = [...(data[doc.value.type] || [])]
   })
 }
-if (isMock && !clientMode) {
-  getSampleFiles().then(({ data }) => {
-    samples.value = data.items
-    if (!route.query.documentId && data.items.length) pickSample(data.items[0])
-  })
-}
-
 if (typeof route.query.documentId === "string") {
   getDocument(route.query.documentId, role).then(({ data }) => {
     doc.value = data
@@ -94,29 +77,12 @@ if (typeof route.query.documentId === "string") {
   }).catch(error => ElMessage.error(errorText(error)))
 }
 
-function pickSample(sample: SampleFile) {
-  // Mock 样例只填充元数据；真实接口使用 pickFile 取得 File 对象。
-  selectedFile.value = undefined
-  fileName.value = sample.name
-  fileSize.value = "1.2 MB"
-  type.value = sample.type
-  scenes.value = [sample.scene]
-}
-
 function pickFile(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]
   if (!file) return
   selectedFile.value = file
   fileName.value = file.name
   fileSize.value = `${(file.size / 1024 / 1024).toFixed(1)} MB`
-}
-
-function toggleScene(scene: string) {
-  if (clientMode) {
-    scenes.value = [scene]
-    return
-  }
-  scenes.value = scenes.value.includes(scene) ? scenes.value.filter(item => item !== scene) : [...scenes.value, scene]
 }
 
 function toggleType(value: KnowledgeType) {
@@ -128,10 +94,6 @@ async function start() {
   if (busy.value) return
   if (!fileName.value.trim()) {
     ElMessage.warning("请选择文件")
-    return
-  }
-  if (clientMode && !taxonomy.value["文档类型"]?.includes(type.value)) {
-    ElMessage.warning("请从后端字典选择文档类型")
     return
   }
   if (!clientMode && !scenes.value.length) {
@@ -276,31 +238,6 @@ async function finish() {
         <strong>选择文件（Word、PDF、Excel，或智能问答记录）</strong>
         <label class="file-input">从本地选择文件<input type="file" accept=".pdf,.docx,.xlsx" @change="pickFile"></label>
         <span v-if="selectedFile" class="selected-file">已选择：{{ fileName }}</span>
-        <p v-if="samples.length" class="flow-hint">
-          原型示例文件
-        </p>
-        <div class="choice-list">
-          <el-button v-for="sample in samples" :key="sample.k" :type="fileName === sample.name ? 'primary' : 'default'" round @click="pickSample(sample)">
-            {{ sample.name }}
-          </el-button>
-        </div>
-      </div>
-      <p v-if="clientMode && taxonomyError" role="alert">
-        分类字典加载失败：{{ taxonomyError }}
-      </p>
-      <div class="form-section">
-        <strong>文档类型</strong><span class="flow-hint">总部统一，决定抽取模板</span><div class="choice-list">
-          <el-button v-for="item in taxonomy['文档类型'] || []" :key="item" :type="type === item ? 'primary' : 'default'" :disabled="!!doc" round @click="type = item; selectedTypes = []">
-            {{ item }}
-          </el-button>
-        </div>
-      </div>
-      <div class="form-section">
-        <strong>场景</strong><span class="flow-hint">{{ clientMode ? '总部统一；单选，可不选' : '总部统一；可多选' }}</span><div class="choice-list">
-          <el-button v-for="item in taxonomy['场景'] || []" :key="item" :type="scenes.includes(item) ? 'primary' : 'default'" round @click="toggleScene(item)">
-            {{ item }}
-          </el-button>
-        </div>
       </div>
       <div class="form-section" />
       <div class="library-note">
