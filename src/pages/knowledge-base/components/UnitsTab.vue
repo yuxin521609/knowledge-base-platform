@@ -496,7 +496,7 @@ watch(() => props.selectedId, (id) => {
     </el-dialog>
     <el-dialog v-model="newDialog" class="new-knowledge-dialog" title="新增知识" width="min(1040px, calc(100vw - 32px))" align-center append-to-body :close-on-click-modal="false">
       <div class="new-entry-grid">
-        <button class="new-entry-card" type="button" @click="newDialog = false; router.push({ path: '/knowledge-base/upload', query: { from: 'new' } })">
+        <button class="new-entry-card" type="button" @click="newDialog = false; router.push({ path: '/knowledge-base', query: { tab: 'documents', flow: 'upload', from: 'new' } })">
           <strong>上传文档 <el-tag size="small">推荐</el-tag></strong>
           <span>适用于月报、专题报告、问答记录和常态分析，按模板抽取知识单元。</span>
           <span class="new-entry-icon">⇧</span>
