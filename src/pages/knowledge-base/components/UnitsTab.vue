@@ -1,7 +1,6 @@
 <script lang="ts" setup>
 import type { RoleCode, UnitAction, UnitFilterOptions, UnitTypeCode, UnitView } from "../types"
 import { ChatDotRound, Connection, DataAnalysis, Document, Grid, Operation, Share } from "@element-plus/icons-vue"
-import { useRouter } from "vue-router"
 import { clientMode, getKnowledgeUnit, getKnowledgeUnits, getUnitFilterOptions, runKnowledgeAction } from "../api"
 import { candidateView } from "../client/adapter"
 import CandidateReviewActions from "../client/CandidateReviewActions.vue"
@@ -16,7 +15,6 @@ import { getOwnRegion } from "../role"
 
 const props = defineProps<{ role: RoleCode, selectedId?: string, shareRequested?: boolean }>()
 const emit = defineEmits<{ changed: [], openTodos: [], shareOpened: [] }>()
-const router = useRouter()
 
 const loading = ref(false)
 const queryError = ref("")
@@ -55,7 +53,7 @@ const pageSize = ref(10)
 const countOf = (code: string) => clientMode ? "—" : code === "all" ? Object.values(counts.value).reduce((sum, count) => sum + (count || 0), 0) : counts.value[code as UnitTypeCode] || 0
 // 审核类动作在卡片审核区展示，其余可执行动作在操作区展示。
 const reviewActions: UnitAction[] = ["approve-province", "approve-province-expert", "reject-city", "certify", "reject-expert", "accept-expert", "return-expert", "publish", "trial", "reject-share"]
-const cardActions = (unit: UnitView) => unit.actions.filter(action => !reviewActions.includes(action) && !["request-access", "discard-city", "reject-draft", "verify", "revise-return"].includes(action))
+const cardActions = (unit: UnitView) => unit.actions.filter(action => action !== "cite" && !reviewActions.includes(action) && !["request-access", "discard-city", "reject-draft", "verify", "revise-return"].includes(action))
 const primaryAction = (unit: UnitView) => cardActions(unit).find(action => action !== "cite")
 const hasReview = (unit: UnitView) => unit.actions.some(action => reviewActions.includes(action))
 const ownLibrary = computed(() => clientMode ? hostIdentity().province : getOwnRegion()?.provinceName || ({ fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" })[props.role])
@@ -276,10 +274,6 @@ async function submitShare() {
   }
 }
 
-function showUnconfigured(menu = "因素图谱") {
-  ElMessage.info(`暂未配置其他菜单：${menu}`)
-}
-
 watch([type, () => props.role], refresh, { immediate: true })
 watch(() => props.selectedId, (id) => {
   void revealSelected(id)
@@ -290,13 +284,7 @@ watch(() => props.selectedId, (id) => {
   <!-- 筛选区、分页知识列表和共享范围选择由当前 Tab 自行维护。 -->
   <div v-loading="loading || reviews.loading.value || (!filterOptions.unitType.length && !enumsError)" class="units-tab-layout">
     <div class="module-heading">
-      <div><span class="heading-mark" /><h2>知识单元</h2></div><div class="heading-actions">
-        <el-button :disabled="clientMode" @click="showUnconfigured()">
-          因素图谱
-        </el-button><el-button type="primary" :disabled="role === 'ex'" @click="router.push('/knowledge-base/new')">
-          ＋ 新增知识
-        </el-button>
-      </div>
+      <div><span class="heading-mark" /><h2>知识单元</h2></div>
     </div>
     <!-- 知识概览：与原型一致的水平统计卡片，点击即按类型筛选 -->
     <div class="kb-sec">
@@ -425,9 +413,6 @@ watch(() => props.selectedId, (id) => {
               </el-button>
               <el-button v-if="canEditUnit(unit)" class="kb-list-action kb-list-action--secondary" @click="editingId = unit.id; editDraft = unit.content">
                 修改
-              </el-button>
-              <el-button v-if="unit.rule && !unit.locked" class="kb-list-action kb-list-action--secondary" @click="showUnconfigured('知识规则')">
-                规则 {{ unit.rule.split(' ')[0] }}
               </el-button>
               <el-button v-if="unit.stage === 'c1' && (role === 'qz' || role === 'cf')" class="kb-list-action kb-list-action--secondary" disabled>
                 省级审核中
