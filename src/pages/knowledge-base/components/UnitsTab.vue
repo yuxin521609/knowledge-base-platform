@@ -8,7 +8,6 @@ import CandidateReviewActions from "../client/CandidateReviewActions.vue"
 import { hostIdentity } from "../client/display"
 import { errorText } from "../client/http"
 import { useKnowledgeReview } from "../client/useKnowledgeReview"
-import { useLibraryOptions } from "../client/useLibraryOptions"
 import { confirmAction } from "../confirm"
 import { actionLabels } from "../constants"
 import { flowSteps } from "../flow"
@@ -48,8 +47,7 @@ const shareDialog = ref(false)
 const shareTitle = computed(() => units.value.find(unit => unit.id === shareId.value)?.title || "")
 const shareScope = ref("全网")
 const shareProvinces = ref<string[]>([])
-const { options: clientLibraries, provinces: clientProvinces, error: libraryError } = useLibraryOptions(clientMode)
-const provinces = computed(() => clientMode ? clientProvinces.value.filter(province => province !== hostIdentity().province) : ["北京", "天津", "河北", "山西", "辽宁", "吉林", "黑龙江", "上海", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南", "广东", "广西", "海南", "重庆", "四川", "贵州", "云南", "陕西", "甘肃", "新疆", "蒙东"])
+const provinces = ["北京", "天津", "河北", "山西", "辽宁", "吉林", "黑龙江", "上海", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南", "广东", "广西", "海南", "重庆", "四川", "贵州", "云南", "陕西", "甘肃", "新疆", "蒙东"]
 const desensitized = ref(true)
 const keepLocal = ref(true)
 // 列表按页请求，每页只获取 10 条。
@@ -61,14 +59,10 @@ const cardActions = (unit: UnitView) => unit.actions.filter(action => !reviewAct
 const primaryAction = (unit: UnitView) => cardActions(unit).find(action => action !== "cite")
 const hasReview = (unit: UnitView) => unit.actions.some(action => reviewActions.includes(action))
 const ownLibrary = computed(() => clientMode ? hostIdentity().province : getOwnRegion()?.provinceName || ({ fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" })[props.role])
-const libraryOptions = computed(() => clientMode
-  ? clientLibraries.value
-  : filterOptions.value.libraryScope
-      .filter(option => option.code !== "mine" || (props.role !== "hq" && props.role !== "ex"))
-      .map(option => ({ value: option.code, label: option.label })))
+const libraryOptions = [{ value: "all", label: "全部库房" }, { value: "pub", label: "通用库" }, { value: "mine", label: "本省库" }]
 const overviewItems = computed(() => [
   { code: "all", label: "全部", icon: Grid },
-  ...filterOptions.value.unitType.filter(item => item.code !== "all").sort((a, b) => ["fact", "method", "process", "mechanism", "case", "qa"].indexOf(a.code) - ["fact", "method", "process", "mechanism", "case", "qa"].indexOf(b.code)).map(item => ({ code: item.code, label: typeNames[item.storedValue as keyof typeof typeNames] || item.label, icon: ({ fact: Document, mechanism: Connection, method: DataAnalysis, process: Share, case: Operation, qa: ChatDotRound } as Record<string, typeof Grid>)[item.code] || Document }))
+  ...filterOptions.value.unitType.filter(item => item.code !== "all").map(item => ({ code: item.code, label: typeNames[item.storedValue as keyof typeof typeNames] || item.label, icon: ({ fact: Document, mechanism: Connection, method: DataAnalysis, process: Share, case: Operation, qa: ChatDotRound } as Record<string, typeof Grid>)[item.code] || Document })).sort((a, b) => ["事实知识", "方法知识", "流程知识", "推理知识", "案例与经验", "常见问答"].indexOf(a.label) - ["事实知识", "方法知识", "流程知识", "推理知识", "案例与经验", "常见问答"].indexOf(b.label))
 ])
 getUnitFilterOptions().then(({ data }) => {
   filterOptions.value = data
@@ -324,16 +318,16 @@ watch(() => props.selectedId, (id) => {
       </div>
       <div class="kb-filter">
         <span class="kb-fl">库房</span>
-        <el-select v-model="lib" class="kb-filter-select" :disabled="clientMode" :title="clientMode ? '后端检索接口暂未提供库房筛选参数' : undefined">
+        <el-select v-model="lib" class="kb-filter-select">
           <el-option v-for="option in libraryOptions" :key="option.value" :label="option.label" :value="option.value" />
         </el-select>
         <span class="kb-fl">知识状态</span>
-        <el-select v-model="knowledgeStatusFilter" class="kb-filter-select" :disabled="clientMode" :title="clientMode ? '后端检索接口暂未提供知识状态筛选参数' : undefined">
-          <el-option :label="clientMode ? '暂无筛选接口' : '全部'" value="all" /><el-option v-for="item in clientMode ? [] : knowledgeStatuses" :key="item" :label="item" :value="item" />
+        <el-select v-model="knowledgeStatusFilter" class="kb-filter-select">
+          <el-option label="全部知识状态" value="all" /><el-option v-for="item in knowledgeStatuses" :key="item" :label="item" :value="item" />
         </el-select>
         <span class="kb-fl">知识来源</span>
-        <el-select v-model="knowledgeSourceFilter" class="kb-filter-select" :disabled="clientMode" :title="clientMode ? '后端检索接口暂未提供原有五类知识来源筛选参数' : undefined">
-          <el-option :label="clientMode ? '暂无筛选接口' : '全部'" value="all" /><el-option v-for="item in clientMode ? [] : knowledgeSources" :key="item" :label="item" :value="item" />
+        <el-select v-model="knowledgeSourceFilter" class="kb-filter-select">
+          <el-option label="全部知识来源" value="all" /><el-option v-for="item in knowledgeSources" :key="item" :label="item" :value="item" />
         </el-select>
         <span class="kb-filter-spacer" />
         <el-input v-model="keyword" clearable placeholder="搜索关键词" class="kb-filter-keyword" @keyup.enter="search" />
@@ -347,9 +341,6 @@ watch(() => props.selectedId, (id) => {
       </div>
     </div>
 
-    <p v-if="clientMode && libraryError" role="alert">
-      库房字典加载失败：{{ libraryError }}
-    </p>
     <!-- 知识列表：原型卡片布局，保留 listHost 与分页 -->
     <div class="kb-sec kb-sec--list">
       <div class="kb-sec-hd">

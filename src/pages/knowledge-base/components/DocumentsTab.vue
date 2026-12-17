@@ -2,12 +2,11 @@
 import type { DocumentView, RoleCode, UnitView } from "../types"
 import { Document, Grid, TrendCharts } from "@element-plus/icons-vue"
 import { useRouter } from "vue-router"
-import { clientMode, downloadDocument, getDocumentKnowledgeUnits, getDocuments, getDocumentStatistics, getTaxonomy, mockDocuments, requestDocumentAccess, syncPublishedDocuments } from "../api"
+import { clientMode, downloadDocument, getDocumentKnowledgeUnits, getDocuments, getDocumentStatistics, mockDocuments, requestDocumentAccess, syncPublishedDocuments } from "../api"
 import { documentView } from "../client/adapter"
 import { getDocument as getClientDocument, previewDocument } from "../client/api"
 import { documentStates, hostIdentity } from "../client/display"
 import { errorText } from "../client/http"
-import { useLibraryOptions } from "../client/useLibraryOptions"
 import { useInfinitePage } from "../composables/useInfinitePage"
 import { confirmAction } from "../confirm"
 import { getOwnRegion } from "../role"
@@ -57,22 +56,12 @@ const cards = computed(() => {
     { label: "本月被引用", value: `${statistics.value.citations} 次`, note: "累计被引用次数", icon: TrendCharts }
   ]
 })
-const taxonomy = ref<Record<string, string[]>>({})
-const taxonomyError = ref("")
-const { options: clientLibraries, loading: librariesLoading, error: libraryError } = useLibraryOptions(clientMode)
-const filters = reactive({ lib: "all", type: "all", source: clientMode ? "all" : props.initialSource || "all" })
+const filters = reactive({ lib: "all", type: "all", source: props.initialSource || "all" })
 const { items: docs, total, currentPage, loading, loadPage, refresh } = useInfinitePage(listRoot, async page =>
   (await getDocuments({ role: props.role, ...filters, keyword: appliedSearch.value, page, pageSize: pageSize.value })).data)
 const ownLibrary = computed(() => clientMode ? hostIdentity().province : getOwnRegion()?.provinceName || ({ fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" })[props.role])
-const libraryOptions = computed<{ value: string, label: string }[]>(() => clientMode
-  ? clientLibraries.value
-  : [
-      { value: "all", label: "全部" },
-      { value: "pub", label: "通用库" },
-      ...(props.role === "hq" || props.role === "ex" ? [] : [{ value: "mine" as const, label: "本省库" }]),
-      { value: "other", label: "他省库" }
-    ])
-const sourceOptions = computed(() => clientMode ? [["all", "暂无筛选接口"]] : [["all", "全部"], ["本库上传", "本库上传"], ["经验成果库", "经验成果库同步"]])
+const libraryOptions = [{ value: "all", label: "全部库房" }, { value: "pub", label: "通用库" }, { value: "mine", label: "本省库" }]
+const sourceOptions = [["all", "全部"], ["本库上传", "本库上传"], ["经验成果库", "经验成果库同步"]]
 function searchDocuments() {
   appliedSearch.value = search.value.trim()
   void refresh()
@@ -85,7 +74,6 @@ function changePageSize(size: number) {
 function resetFilters() {
   filters.lib = "all"
   filters.source = "all"
-  filters.type = "all"
   search.value = ""
   appliedSearch.value = ""
   void refresh()
@@ -217,12 +205,6 @@ async function syncPublished() {
   }
 }
 
-getTaxonomy().then(({ data }) => {
-  taxonomy.value = data
-}).catch((error) => {
-  taxonomyError.value = (error as Error).message
-  ElMessage.error(taxonomyError.value)
-})
 watch(() => props.role, () => {
   void refresh()
   void loadStatistics()
@@ -263,17 +245,10 @@ watch(() => props.initialSource, (source) => {
       </div>
     </div>
 
-    <p v-if="clientMode && libraryError" role="alert">
-      库房字典加载失败：{{ libraryError }}
-    </p>
-    <p v-if="clientMode && taxonomyError" role="alert">
-      文档类型字典加载失败：{{ taxonomyError }}
-    </p>
     <div class="kb-filter documents-filter">
       <div class="document-filter-fields">
-        <label class="document-filter-field"><span>库房</span><el-select v-model="filters.lib" class="document-filter-library" :loading="librariesLoading" :disabled="clientMode && clientLibraries.length <= 1"><el-option v-for="option in libraryOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></label>
-        <label class="document-filter-field"><span>来源</span><el-select v-model="filters.source" class="document-filter-source" :disabled="clientMode"><el-option v-for="option in sourceOptions" :key="option[0]" :label="option[1]" :value="option[0]" /></el-select></label>
-        <label class="document-filter-field"><span>类型</span><el-select v-model="filters.type" class="document-filter-type" :disabled="clientMode && !taxonomy['文档类型']?.length"><el-option label="全部" value="all" /><el-option v-for="item in taxonomy['文档类型'] || []" :key="item" :label="item" :value="item" /></el-select></label>
+        <label class="document-filter-field"><span>库房</span><el-select v-model="filters.lib" class="document-filter-library"><el-option v-for="option in libraryOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></label>
+        <label class="document-filter-field"><span>来源</span><el-select v-model="filters.source" class="document-filter-source"><el-option v-for="option in sourceOptions" :key="option[0]" :label="option[1]" :value="option[0]" /></el-select></label>
       </div>
       <el-input v-model="search" clearable placeholder="搜索" class="document-filter-keyword" @keyup.enter="searchDocuments" />
       <div class="document-filter-actions">
