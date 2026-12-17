@@ -9,6 +9,7 @@ import OperationsAdminTab from "./components/OperationsAdminTab.vue"
 import TodosTab from "./components/TodosTab.vue"
 import UnitsTab from "./components/UnitsTab.vue"
 import { getKnowledgeRole, getOwnRegion, roles } from "./role"
+import UploadTab from "./upload.vue"
 
 defineOptions({ name: "KnowledgeBase" })
 
@@ -116,7 +117,8 @@ refreshOverview()
           <UnitsTab v-if="activeTab === 'units'" :key="role" :role="role" :selected-id="selectedUnitId" :share-requested="shareRequested" @share-opened="shareRequested = false" @changed="refreshOverview" @open-todos="switchTab('todos')" />
         </el-tab-pane>
         <el-tab-pane label="文档库" name="documents" lazy>
-          <DocumentsTab v-if="activeTab === 'documents'" :key="role" :role="role" :initial-source="route.query.source === 'experience' ? '经验成果库' : 'all'" @changed="refreshOverview" />
+          <UploadTab v-if="activeTab === 'documents' && route.query.flow === 'upload'" :key="`upload-${role}`" />
+          <DocumentsTab v-else-if="activeTab === 'documents'" :key="role" :role="role" :initial-source="route.query.source === 'experience' ? '经验成果库' : 'all'" @changed="refreshOverview" />
         </el-tab-pane>
         <el-tab-pane name="todos" lazy>
           <template #label>

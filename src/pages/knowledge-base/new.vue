@@ -143,7 +143,7 @@ async function save() {
       }
       const response = await manualEntry(input)
       ElMessage.success("已保存材料，请继续审核")
-      await router.push({ path: "/knowledge-base/upload", query: { documentId: response.id } })
+      await router.push({ path: "/knowledge-base", query: { documentId: response.id } })
     } catch (error) {
       ElMessage.error(errorText(error))
     } finally {
@@ -192,7 +192,7 @@ async function save() {
     </div>
     <h2>新增知识：选一种方式</h2>
     <div class="entry-grid">
-      <button class="entry-card" @click="router.push({ path: '/knowledge-base/upload', query: { from: 'new' } })">
+      <button class="entry-card" @click="router.push({ path: '/knowledge-base', query: { tab: 'documents', flow: 'upload', from: 'new' } })">
         <strong>上传文档 <el-tag size="small">推荐</el-tag></strong><span>主入口。月报、专题、智能问答记录、常态分析；按模板抽成知识单元，逐条确认</span>
       </button>
       <button class="entry-card" :class="{ selected: entry === 'manual' }" @click="entry = 'manual'">

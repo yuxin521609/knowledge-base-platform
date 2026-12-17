@@ -222,7 +222,7 @@ watch(() => props.initialSource, (source) => {
       <div><h2>文档库</h2></div><div class="heading-actions">
         <el-button :disabled="clientMode || role === 'ex'" :loading="syncing" @click="syncPublished">
           同步成果
-        </el-button><el-button type="primary" :disabled="role === 'ex'" @click="router.push('/knowledge-base/upload')">
+        </el-button><el-button type="primary" :disabled="role === 'ex'" @click="router.push('/knowledge-base')">
           ＋ 上传文档
         </el-button>
       </div>
@@ -308,7 +308,7 @@ watch(() => props.initialSource, (source) => {
         </el-table-column>
         <el-table-column label="操作" width="120" fixed="right">
           <template #default="scope">
-            <el-button v-if="scope.row.canExtract" size="small" class="kb-list-action" :class="[scope.row.status === '待抽取' ? 'kb-list-action--primary' : 'kb-list-action--secondary']" @click.stop="router.push({ path: '/knowledge-base/upload', query: { documentId: scope.row.id } })">
+            <el-button v-if="scope.row.canExtract" size="small" class="kb-list-action" :class="[scope.row.status === '待抽取' ? 'kb-list-action--primary' : 'kb-list-action--secondary']" @click.stop="router.push({ path: '/knowledge-base', query: { tab: 'documents', flow: 'upload', documentId: scope.row.id } })">
               {{ clientMode ? '详情 / 审核' : scope.row.status === '待逐条校核' ? '继续校核' : scope.row.status === '待抽取' ? '按模板抽取' : '重新抽取' }}
             </el-button><el-button v-else-if="scope.row.lib !== ownLibrary && scope.row.lib !== '通用库' && role !== 'hq' && role !== 'ex'" class="kb-list-action kb-list-action--secondary" size="small" :disabled="scope.row.accessStatus === 'pending'" @click.stop="requestAccess(scope.row as DocumentView)">
               {{ scope.row.accessStatus === 'pending' ? '待审核' : scope.row.accessStatus === 'granted' ? '查看' : '申请授权' }}
@@ -324,7 +324,7 @@ watch(() => props.initialSource, (source) => {
           <div v-for="item in detailMeta" :key="item[0]">
             <span>{{ item[0] }}</span>{{ item[1] }}
           </div>
-        </div><el-button v-if="clientMode" type="primary" @click="router.push({ path: '/knowledge-base/upload', query: { documentId: detail.id } })">
+        </div><el-button v-if="clientMode" type="primary" @click="router.push({ path: '/knowledge-base', query: { tab: 'documents', flow: 'upload', documentId: detail.id } })">
           抽取 / 校核 / 审核
         </el-button><h4>文件内容</h4><div class="document-body">
           {{ documentBody(detail) }}

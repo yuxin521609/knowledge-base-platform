@@ -1,4 +1,5 @@
-import type { RouterHistory } from "vue-router"
+import type { RouteLocationGeneric, RouterHistory } from "vue-router"
+
 import { createRouter, createWebHashHistory, createWebHistory } from "vue-router"
 import { isMicroApp } from "@/auth/session"
 
@@ -8,7 +9,7 @@ const routes = [
   { path: "/login", redirect: "/knowledge-base" },
   { path: "/knowledge-base", component: () => import("@/pages/knowledge-base/index.vue") },
   { path: "/knowledge-base/new", component: () => import("@/pages/knowledge-base/new.vue") },
-  { path: "/knowledge-base/upload", component: () => import("@/pages/knowledge-base/upload.vue") },
+  { path: "/knowledge-base/upload", redirect: (to: RouteLocationGeneric) => ({ path: "/knowledge-base", query: { tab: "documents", flow: "upload", ...to.query } }) },
   { path: "/:pathMatch(.*)*", redirect: "/knowledge-base" }
 ]
 

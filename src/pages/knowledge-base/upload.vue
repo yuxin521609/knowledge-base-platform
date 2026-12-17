@@ -114,7 +114,7 @@ async function start() {
       }
       const uploaded = await uploadClient(selectedFile.value, type.value, scenes.value[0])
       doc.value = documentView(uploaded)
-      await router.replace({ path: "/knowledge-base/upload", query: { documentId: uploaded.id } })
+      await router.replace({ path: "/knowledge-base", query: { documentId: uploaded.id } })
       return
     }
     step.value = 1
