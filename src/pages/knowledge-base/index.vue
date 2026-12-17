@@ -6,8 +6,6 @@ import { clientMode, getOverview } from "./api"
 import { hostIdentity } from "./client/display"
 import DocumentsTab from "./components/DocumentsTab.vue"
 import OperationsAdminTab from "./components/OperationsAdminTab.vue"
-import OperationsTab from "./components/OperationsTab.vue"
-import QaTab from "./components/QaTab.vue"
 import TodosTab from "./components/TodosTab.vue"
 import UnitsTab from "./components/UnitsTab.vue"
 import { getKnowledgeRole, getOwnRegion, roles } from "./role"
@@ -29,8 +27,8 @@ const roleLabel = computed(() => {
 })
 const allTabs = ["qa", "units", "documents", "todos", "operations"] as const
 const defaultTab = "units"
-const canViewClientOperations = !clientMode || ["hq", "admin"].includes(identity.role || "")
-const availableTabs = computed(() => clientMode ? allTabs.filter(tab => tab !== "qa" && (tab !== "operations" || canViewClientOperations)) : allTabs)
+const canViewOperations = computed(() => role.value === "hq" || (clientMode && identity.role === "admin"))
+const availableTabs = computed(() => allTabs.filter(tab => tab !== "qa" && (tab !== "operations" || canViewOperations.value)))
 function resolveTab(value: unknown) {
   return typeof value === "string" && availableTabs.value.includes(value as typeof allTabs[number]) ? value : defaultTab
 }
@@ -53,12 +51,6 @@ function openUnit(id: string) {
   switchTab("units")
 }
 
-function openShare(id: string) {
-  selectedUnitId.value = id
-  shareRequested.value = true
-  switchTab("units")
-}
-
 // 将 Tab 写入 URL，便于子页面返回时恢复位置，也支持主应用直接定位。
 function switchTab(tab: string) {
   const nextTab = resolveTab(tab)
@@ -71,6 +63,8 @@ watch(role, () => {
   localStorage.setItem("kb-demo-role", role.value)
   selectedUnitId.value = ""
   shareRequested.value = false
+  if (activeTab.value === "operations" && !canViewOperations.value)
+    switchTab(defaultTab)
   refreshOverview()
 })
 watch(() => route.query.tab, (tab) => {
@@ -118,9 +112,6 @@ refreshOverview()
 
     <el-card shadow="never" class="tabs-card">
       <el-tabs v-model="activeTab" class="business-tabs" :class="{ 'fixed-list-active': ['units', 'documents', 'todos'].includes(activeTab) }" @tab-change="tab => switchTab(String(tab))">
-        <el-tab-pane v-if="!clientMode" label="智能问答" name="qa" lazy>
-          <QaTab v-if="activeTab === 'qa'" :key="role" :role="role" @changed="refreshOverview" />
-        </el-tab-pane>
         <el-tab-pane label="知识" name="units" lazy>
           <UnitsTab v-if="activeTab === 'units'" :key="role" :role="role" :selected-id="selectedUnitId" :share-requested="shareRequested" @share-opened="shareRequested = false" @changed="refreshOverview" @open-todos="switchTab('todos')" />
         </el-tab-pane>
@@ -133,9 +124,8 @@ refreshOverview()
           </template>
           <TodosTab v-if="activeTab === 'todos'" :key="role" :role="role" @open-unit="openUnit" @changed="refreshOverview" />
         </el-tab-pane>
-        <el-tab-pane v-if="canViewClientOperations" label="运营" name="operations" lazy>
-          <OperationsAdminTab v-if="clientMode && activeTab === 'operations'" :key="role" />
-          <OperationsTab v-else-if="activeTab === 'operations'" :key="role" :role="role" @changed="refreshOverview" @open-todos="switchTab('todos')" @open-units="selectedUnitId = ''; switchTab('units')" @open-unit="openUnit" @open-share="openShare" />
+        <el-tab-pane v-if="canViewOperations" label="运营" name="operations" lazy>
+          <OperationsAdminTab v-if="activeTab === 'operations'" :key="role" />
         </el-tab-pane>
       </el-tabs>
     </el-card>
