@@ -57,7 +57,20 @@ it("对接后端时保留原知识页面七卡、图标和三项筛选，不显�
   expect(calls.search).not.toHaveBeenCalled()
 })
 
-it("原搜索框直接发后端检索并使用原卡片显示，不调用旧Node接口", async () => {
+it("后端模式屏蔽智能问答和运营 Tab，直接访问隐藏 Tab 时回到知识", async () => {
+  const page = await render("qa")
+  expect(page.text()).not.toContain("智能问答")
+  expect(page.text()).not.toContain("运营")
+  expect(page.text()).toContain("知识")
+  expect(page.text()).toContain("文档库")
+  expect(page.text()).toContain("待办")
+  expect(page.vm.$router.currentRoute.value.query.tab).toBe("units")
+  await page.vm.$router.push("/knowledge-base?tab=operations")
+  await flushPromises()
+  expect(page.vm.$router.currentRoute.value.query.tab).toBe("units")
+})
+
+it("原搜索框直接发后端检索并使用原卡片显示", async () => {
   const page = await render()
   await page.find(".kb-filter-keyword input").setValue("售电量")
   await page.findAll("button").find(item => item.text() === "搜索")!.trigger("click")

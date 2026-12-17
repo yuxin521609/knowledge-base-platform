@@ -9,12 +9,9 @@
     "node": ">=22.22.1"
   },
   "scripts": {
-    "dev": "vite --mode client-backend",
-    "dev:client": "vite --mode client-backend",
-    "dev:mock": "vite --mode client-backend",
-    "dev:local": "vite --mode client-backend",
-    "dev:java": "vite --mode client-backend",
-    "dev:server": "vite --mode client-backend",
+    "dev": "vite --mode mock",
+    "dev:mock": "vite --mode mock",
+    "dev:backend": "vite --mode client-backend",
     "build:staging": "vue-tsc && vite build --mode staging",
     "build": "vue-tsc && vite build --mode production",
     "build:micro": "vue-tsc && vite build --mode micro",

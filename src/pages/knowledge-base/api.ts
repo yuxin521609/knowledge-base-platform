@@ -236,6 +236,7 @@ export function runQaAction(input: QaActionInput) {
 }
 
 export function getTodos(role: RoleCode, page = 1, pageSize = 10) {
+  if (clientMode) return mock.getTodosApi(role).then(response => ({ ...response, data: localPage(response.data, page, pageSize).data }))
   return call<Page<TodoItem>>(
     { url: "knowledge/todos/list-page", method: "post", data: { page, pageSize } },
     async () => localPage((await mock.getTodosApi(role)).data, page, pageSize)

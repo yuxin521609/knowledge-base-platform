@@ -16,7 +16,7 @@ it("主应用会话优先读取 user_info，无效时回退 USERMODEL", () => {
   expect(getHostSession()?.userId).toBe("u2")
 })
 
-it("后端接入由平台会话鉴权，不再跳自有登录或要求 Node Token", async () => {
+it("后端接入由平台会话鉴权，不跳转独立登录", async () => {
   const router = createKnowledgeRouter(createMemoryHistory())
   await router.push("/knowledge-base/new")
   expect(router.currentRoute.value.path).toBe("/knowledge-base/new")

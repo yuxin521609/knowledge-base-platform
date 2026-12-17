@@ -17,7 +17,7 @@ export class ClientApiError extends Error {
     super(message)
   }
 }
-/** 默认由平台网关注入身份；开发时可显式配置联调 Token，不读取旧 Node Token。 */
+/** 默认由平台网关注入身份，开发时可显式配置联调 Token。 */
 async function exchange<T>(path: string, config: AxiosRequestConfig = {}): Promise<AxiosResponse<T>> {
   try {
     return await client.request<T>({ ...config, url: path })

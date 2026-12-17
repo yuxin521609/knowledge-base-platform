@@ -7,17 +7,10 @@ Vue 3 + Element Plus 知识库子应用。业务页面集中在 `src/pages/knowl
 使用 pnpm 10.28.0。项目通过 `.npmrc` 固定检查运行时为 Node.js 22.22.1，首次运行 pnpm 命令会自动下载并缓存该版本，无需切换机器全局 Node。
 
 ```bash
-npx pnpm@10.28.0 install
-npx pnpm@10.28.0 dev
+pnpm install
+pnpm dev:mock     # 本地 Mock 数据
+pnpm dev:backend  # 直接连接知识库后端
 ```
-
-当前版本全部运行入口使用后端接口，默认 `pnpm dev` 启动后端接口接入模式：
-
-```bash
-pnpm dev:client  # 后端接口，默认同源 /api/v1/knowledge
-```
-
-旧的 dev:mock/dev:local/dev:java/dev:server 命令作为后端接口模式的兼容别名保留，不再请求自有 Node、Java 或 Mock。
 
 浏览器沿用平台登录会话，服务令牌及组织身份由可信网关注入；不调用自有账号密码登录。开发联调可在本地 `.env.local` 设置 `VITE_CLIENT_PROXY_TARGET=https://实际后端网关源站`，再重启 Vite。没有配置时照常同源请求并报错，不阻拦页面操作，也不回退旧服务器。
 

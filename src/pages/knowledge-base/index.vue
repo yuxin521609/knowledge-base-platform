@@ -5,6 +5,7 @@ import { isMicroApp, mockLogout } from "@/auth/session"
 import { clientMode, getOverview } from "./api"
 import { hostIdentity } from "./client/display"
 import DocumentsTab from "./components/DocumentsTab.vue"
+import OperationsAdminTab from "./components/OperationsAdminTab.vue"
 import OperationsTab from "./components/OperationsTab.vue"
 import QaTab from "./components/QaTab.vue"
 import TodosTab from "./components/TodosTab.vue"
@@ -26,12 +27,20 @@ const roleLabel = computed(() => {
   const level = role.value === "hq" ? "总部" : role.value === "ex" ? "专家" : region.cityName ? "地市" : "省级"
   return `${region.organizationName} · ${level}`
 })
-const tabs = ["qa", "units", "documents", "todos", "operations"]
+const allTabs = ["qa", "units", "documents", "todos", "operations"] as const
 const defaultTab = "units"
-const activeTab = ref(typeof route.query.tab === "string" && tabs.includes(route.query.tab) ? route.query.tab : defaultTab)
+const canViewClientOperations = !clientMode || ["hq", "admin"].includes(identity.role || "")
+const availableTabs = computed(() => clientMode ? allTabs.filter(tab => tab !== "qa" && (tab !== "operations" || canViewClientOperations)) : allTabs)
+function resolveTab(value: unknown) {
+  return typeof value === "string" && availableTabs.value.includes(value as typeof allTabs[number]) ? value : defaultTab
+}
+const activeTab = ref(resolveTab(route.query.tab))
 const selectedUnitId = ref("")
 const shareRequested = ref(false)
 const overview = ref<Awaited<ReturnType<typeof getOverview>>["data"]>()
+
+if (route.query.tab !== activeTab.value)
+  void router.replace({ path: "/knowledge-base", query: { tab: activeTab.value } })
 
 async function refreshOverview() {
   if (clientMode) return
@@ -52,8 +61,9 @@ function openShare(id: string) {
 
 // 将 Tab 写入 URL，便于子页面返回时恢复位置，也支持主应用直接定位。
 function switchTab(tab: string) {
-  activeTab.value = tab
-  router.replace({ path: "/knowledge-base", query: { tab } })
+  const nextTab = resolveTab(tab)
+  activeTab.value = nextTab
+  router.replace({ path: "/knowledge-base", query: { tab: nextTab } })
 }
 
 watch(role, () => {
@@ -64,7 +74,9 @@ watch(role, () => {
   refreshOverview()
 })
 watch(() => route.query.tab, (tab) => {
-  if (typeof tab === "string" && tabs.includes(tab)) activeTab.value = tab
+  const nextTab = resolveTab(tab)
+  if (activeTab.value !== nextTab) activeTab.value = nextTab
+  if (tab !== nextTab) router.replace({ path: "/knowledge-base", query: { tab: nextTab } })
 })
 
 function logout() {
@@ -106,7 +118,7 @@ refreshOverview()
 
     <el-card shadow="never" class="tabs-card">
       <el-tabs v-model="activeTab" class="business-tabs" :class="{ 'fixed-list-active': ['units', 'documents', 'todos'].includes(activeTab) }" @tab-change="tab => switchTab(String(tab))">
-        <el-tab-pane label="智能问答" name="qa" lazy>
+        <el-tab-pane v-if="!clientMode" label="智能问答" name="qa" lazy>
           <QaTab v-if="activeTab === 'qa'" :key="role" :role="role" @changed="refreshOverview" />
         </el-tab-pane>
         <el-tab-pane label="知识" name="units" lazy>
@@ -115,15 +127,14 @@ refreshOverview()
         <el-tab-pane label="文档库" name="documents" lazy>
           <DocumentsTab v-if="activeTab === 'documents'" :key="role" :role="role" :initial-source="route.query.source === 'experience' ? '经验成果库' : 'all'" @changed="refreshOverview" />
         </el-tab-pane>
-        <el-tab-pane name="todos" lazy :disabled="clientMode">
+        <el-tab-pane name="todos" lazy>
           <template #label>
             待办 <el-badge v-if="overview?.todoCount" :value="overview.todoCount" />
           </template>
-          <el-empty v-if="clientMode" description="后端暂未提供完整待办列表接口" />
-          <TodosTab v-else-if="activeTab === 'todos'" :key="role" :role="role" @open-unit="openUnit" @changed="refreshOverview" />
+          <TodosTab v-if="activeTab === 'todos'" :key="role" :role="role" @open-unit="openUnit" @changed="refreshOverview" />
         </el-tab-pane>
-        <el-tab-pane label="运营" name="operations" lazy :disabled="clientMode">
-          <el-empty v-if="clientMode" description="后端暂未提供完整运营接口" />
+        <el-tab-pane v-if="canViewClientOperations" label="运营" name="operations" lazy>
+          <OperationsAdminTab v-if="clientMode && activeTab === 'operations'" :key="role" />
           <OperationsTab v-else-if="activeTab === 'operations'" :key="role" :role="role" @changed="refreshOverview" @open-todos="switchTab('todos')" @open-units="selectedUnitId = ''; switchTab('units')" @open-unit="openUnit" @open-share="openShare" />
         </el-tab-pane>
       </el-tabs>
