@@ -49,7 +49,7 @@ const fromNew = route.query.from === "new"
 const backLabel = fromNew ? "返回选择方式" : "返回文档库"
 
 function goBack() {
-  return router.push(fromNew ? "/knowledge-base/new" : { path: "/knowledge-base", query: { tab: "documents" } })
+  return router.push(fromNew ? { path: "/knowledge-base", query: { tab: "units" } } : { path: "/knowledge-base", query: { tab: "documents" } })
 }
 
 const currentRole = getOwnRegion()?.provinceName
