@@ -369,13 +369,13 @@ watch(() => props.selectedId, (id) => {
                   <span class="kb-ufk">分析维度</span><span class="kb-ufv">{{ scopeFields(unit).dimension }}</span>
                 </div>
                 <div class="kb-ufield">
-                  <span class="kb-ufk">入库时间</span><span class="kb-ufv">{{ storedAt(unit) }}</span>
+                  <span class="kb-ufk">行业</span><span class="kb-ufv">{{ unit.industry || '—' }}</span>
                 </div>
                 <div class="kb-ufield">
                   <span class="kb-ufk">贡献人</span><span class="kb-ufv">{{ unit.by }}</span>
                 </div>
-                <div v-if="unit.use" class="kb-ufield kb-ufield--full">
-                  <span class="kb-ufk">调用方</span><span class="kb-ufv">{{ unit.use }}</span>
+                <div class="kb-ufield">
+                  <span class="kb-ufk">入库时间</span><span class="kb-ufv">{{ storedAt(unit) }}</span>
                 </div>
                 <div v-if="unit.returnReason" class="kb-ureturn">
                   退回修改意见：{{ unit.returnReason }}

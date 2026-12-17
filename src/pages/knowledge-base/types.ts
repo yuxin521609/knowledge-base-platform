@@ -13,6 +13,7 @@ export interface KnowledgeUnit {
   createdAt?: string
   subtype?: string
   analysisDimension?: string
+  industry?: string
   type: KnowledgeType
   title: string
   content: string
