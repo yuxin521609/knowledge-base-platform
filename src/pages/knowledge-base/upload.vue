@@ -27,8 +27,6 @@ const fileName = ref("")
 const fileSize = ref("")
 const type = ref(clientMode ? "" : "常规报告")
 const scenes = ref<string[]>(clientMode ? [] : ["月度运行分析"])
-const tags = ref<string[]>([])
-const newTag = ref("")
 const selectedTypes = ref<KnowledgeType[]>([])
 const editingId = ref("")
 const editText = ref("")
@@ -91,7 +89,6 @@ if (typeof route.query.documentId === "string") {
     fileSize.value = data.size
     type.value = data.type
     scenes.value = [data.scene]
-    tags.value = data.tags.filter(tag => tag !== data.scene)
     selectedTypes.value = [...(templates.value[data.type] || [])]
     if (data.status === "待逐条校核") step.value = 2
   }).catch(error => ElMessage.error(errorText(error)))
@@ -104,7 +101,6 @@ function pickSample(sample: SampleFile) {
   fileSize.value = "1.2 MB"
   type.value = sample.type
   scenes.value = [sample.scene]
-  tags.value = []
 }
 
 function pickFile(event: Event) {
@@ -113,11 +109,6 @@ function pickFile(event: Event) {
   selectedFile.value = file
   fileName.value = file.name
   fileSize.value = `${(file.size / 1024 / 1024).toFixed(1)} MB`
-}
-
-function toggleTag(tag: string) {
-  if (clientMode) return
-  tags.value = tags.value.includes(tag) ? tags.value.filter(item => item !== tag) : [...tags.value, tag]
 }
 
 function toggleScene(scene: string) {
@@ -130,18 +121,6 @@ function toggleScene(scene: string) {
 
 function toggleType(value: KnowledgeType) {
   selectedTypes.value = selectedTypes.value.includes(value) ? selectedTypes.value.filter(item => item !== value) : [...selectedTypes.value, value]
-}
-
-function addTag() {
-  if (clientMode) return
-  const value = newTag.value.trim()
-  if (!value) return
-  if (role === "hq") {
-    ElMessage.info("总部请在“分类与标签”中维护统一体系")
-    return
-  }
-  if (!tags.value.includes(value)) tags.value.push(value)
-  newTag.value = ""
 }
 
 async function start() {
@@ -179,7 +158,7 @@ async function start() {
     step.value = 1
     progressIndex.value = doc.value ? 1 : 0
     if (!doc.value) {
-      doc.value = (await uploadDocument({ role, name: fileName.value, size: fileSize.value, type: type.value, scene: scenes.value[0], tags: [...scenes.value, ...tags.value] }, selectedFile.value)).data
+      doc.value = (await uploadDocument({ role, name: fileName.value, size: fileSize.value, type: type.value, scene: scenes.value[0], tags: [...scenes.value] }, selectedFile.value)).data
     }
     progressIndex.value = 1
     const extracted = await startExtraction(doc.value.id, role, selectedTypes.value.length ? selectedTypes.value : undefined)
@@ -272,7 +251,7 @@ async function finish() {
     </div>
     <h2>上传文档 → 智能抽取 → 校核入库</h2>
     <div class="step-list">
-      <span v-for="(label, index) in [fromDocument ? '确认抽取模板' : '选择文件与标签', '智能抽取', role === 'qz' || role === 'cf' ? '地市逐条确认' : '逐条校核入库']" :key="label" :class="{ active: step === index, done: step > index }">{{ index + 1 }} {{ label }}</span>
+      <span v-for="(label, index) in [fromDocument ? '确认抽取模板' : '选择文件', '智能抽取', role === 'qz' || role === 'cf' ? '地市逐条确认' : '逐条校核入库']" :key="label" :class="{ active: step === index, done: step > index }">{{ index + 1 }} {{ label }}</span>
     </div>
 
     <section v-if="clientMode && (doc || route.query.documentId)" class="flow-card">
@@ -323,17 +302,7 @@ async function finish() {
           </el-button>
         </div>
       </div>
-      <div class="form-section">
-        <strong>标签</strong><span v-if="clientMode" class="flow-hint">后端上传接口暂无标签参数，暂不可用</span><template v-else>
-          <span class="flow-hint">本省扩展；可多选，也可在下方新建</span><div class="choice-list">
-            <el-button v-for="item in [...new Set([...tags, '台风过境', '鞋服出口', '沙地井灌', '光伏治沙'])]" :key="item" :type="tags.includes(item) ? 'primary' : 'default'" round @click="toggleTag(item)">
-              {{ item }}
-            </el-button><el-input v-model="newTag" placeholder="＋ 创建自定义标签" style="width: 180px" @keyup.enter="addTag" /><el-button @click="addTag">
-              添加
-            </el-button>
-          </div>
-        </template>
-      </div>
+      <div class="form-section" />
       <div class="library-note">
         入库到：<strong>{{ clientMode ? '由平台登录身份确定' : currentRole }}</strong> {{ role === 'fj' || role === 'md' ? '本省确认后直接入省级库；后验验证后可申请全网共享' : '本单位确认后可继续流转' }}
       </div>

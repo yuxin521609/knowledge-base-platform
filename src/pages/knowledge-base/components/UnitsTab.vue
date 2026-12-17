@@ -44,6 +44,7 @@ const editingId = ref("")
 const editDraft = ref("")
 const shareId = ref("")
 const shareDialog = ref(false)
+const newDialog = ref(false)
 const shareTitle = computed(() => units.value.find(unit => unit.id === shareId.value)?.title || "")
 const shareScope = ref("全网")
 const shareProvinces = ref<string[]>([])
@@ -287,7 +288,7 @@ watch(() => props.selectedId, (id) => {
   <div v-loading="loading || reviews.loading.value || (!filterOptions.unitType.length && !enumsError)" class="units-tab-layout">
     <div class="module-heading">
       <div><span class="heading-mark" /><h2>知识单元</h2></div><div class="heading-actions">
-        <el-button type="primary" :disabled="role === 'ex'" @click="router.push('/knowledge-base/new')">
+        <el-button type="primary" :disabled="role === 'ex'" @click="newDialog = true">
           ＋ 新增知识
         </el-button>
       </div>
@@ -493,6 +494,25 @@ watch(() => props.selectedId, (id) => {
         </el-button>
       </template>
     </el-dialog>
+    <el-dialog v-model="newDialog" class="new-knowledge-dialog" title="新增知识" width="min(1040px, calc(100vw - 32px))" align-center append-to-body :close-on-click-modal="false">
+      <div class="new-entry-grid">
+        <button class="new-entry-card" type="button" @click="newDialog = false; router.push({ path: '/knowledge-base/upload', query: { from: 'new' } })">
+          <strong>上传文档 <el-tag size="small">推荐</el-tag></strong>
+          <span>适用于月报、专题报告、问答记录和常态分析，按模板抽取知识单元。</span>
+          <span class="new-entry-icon">⇧</span>
+        </button>
+        <button class="new-entry-card" type="button" @click="newDialog = false; router.push({ path: '/knowledge-base/new', query: { mode: 'manual' } })">
+          <strong>手动录入</strong>
+          <span>没有现成文档时，按知识类型填写内容，直接创建知识单元。</span>
+          <span class="new-entry-icon">✎</span>
+        </button>
+        <button class="new-entry-card" type="button" @click="newDialog = false; router.push({ path: '/knowledge-base', query: { tab: 'documents', source: 'experience' } })">
+          <strong>经验成果库抽取</strong>
+          <span>从已发布成果中选择，按模板自动抽取知识单元。</span>
+          <span class="new-entry-icon">◇</span>
+        </button>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -551,6 +571,64 @@ watch(() => props.selectedId, (id) => {
 }
 .review-refresh {
   margin-left: auto;
+}
+.new-entry-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px;
+}
+.new-entry-card {
+  min-height: 300px;
+  padding: 24px;
+  border: 1px solid #dce4ef;
+  border-radius: 14px;
+  background: #fff;
+  color: #172b4d;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+.new-entry-card:hover,
+.new-entry-card:focus-visible {
+  border-color: #2455c8;
+  box-shadow: 0 6px 18px rgb(36 85 200 / 12%);
+  outline: none;
+}
+.new-entry-card strong {
+  display: block;
+  font-size: 22px;
+}
+.new-entry-card > span:not(.new-entry-icon) {
+  display: block;
+  margin-top: 14px;
+  color: #7a8ba3;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.new-entry-icon {
+  display: grid;
+  width: 118px;
+  height: 118px;
+  margin: 28px auto 0;
+  place-items: center;
+  border-radius: 16px;
+  background: #e8f1fe;
+  color: #2f6fe4;
+  font-size: 54px;
+  font-weight: 300;
+}
+@media (max-width: 820px) {
+  .new-entry-grid {
+    grid-template-columns: 1fr;
+  }
+  .new-entry-card {
+    min-height: 180px;
+  }
+  .new-entry-icon {
+    margin-top: 18px;
+  }
 }
 .kb-sec-hd .t {
   position: relative;
