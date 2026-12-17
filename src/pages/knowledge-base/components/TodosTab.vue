@@ -59,8 +59,8 @@ async function loadMergeTargets(page: number) {
 
 // 待办由知识审核、授权、问答补充、标签和总部申请等业务汇总。
 const todoLabels: Record<string, string> = {
-  "confirm-city": "确认", "revise-return": "去修改", "approve-province": "通过，入省级库", "approve-province-expert": "通过并提请专家认证",
-  recognize: "认可", certify: "认证通过", "accept-expert": "认可专家认证", "return-expert": "退回专家修改", publish: "通过，发布到通用库",
+  "confirm-city": "确认", "revise-return": "去修改", "approve-province": "通过入库", "approve-province-expert": "提交专家认证",
+  recognize: "认可", certify: "认证通过", "accept-expert": "认可专家认证", "return-expert": "退回专家修改", publish: "通过入库",
   trial: "先在 2 个同类省试用", "reject-share": "退回，保留本省",
   "grant-access": "同意授权", "deny-access": "拒绝", "grant-document-access": "同意授权", "deny-document-access": "拒绝", "complete-supplement": "提交给提问人确认", "confirm-supplement": "确认并入库", "confirm-tag": "确认为本省标签", "merge-tag": "合并到已有标签", "submit-reply": "提交回复", "transfer-expert": "转给其他专家", "approve-tag": "纳入统一", "keep-tag": "保留本省", "approve-type": "配置模板后上线", "reject-type": "归入现有类型"
 }
