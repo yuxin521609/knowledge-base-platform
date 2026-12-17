@@ -276,11 +276,6 @@ watch(() => props.initialSource, (source) => {
             <span class="source-tag" :data-source="scope.row.source">{{ clientMode ? scope.row.source : scope.row.source === '经验成果库' ? '成果库' : '本库上传' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="类型" width="90">
-          <template #default="scope">
-            {{ scope.row.type || '—' }}
-          </template>
-        </el-table-column>
         <el-table-column label="库房" min-width="138">
           <template #default="scope">
             <span class="library-tag" :data-tone="libraryTone(scope.row.lib)">{{ libraryLabel(scope.row.lib) }}</span>
