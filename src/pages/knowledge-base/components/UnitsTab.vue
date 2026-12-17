@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import type { RoleCode, UnitAction, UnitFilterOptions, UnitTypeCode, UnitView } from "../types"
 import { ChatDotRound, Connection, DataAnalysis, Document, Grid, Operation, Share } from "@element-plus/icons-vue"
+import { useRouter } from "vue-router"
 import { clientMode, getKnowledgeUnit, getKnowledgeUnits, getUnitFilterOptions, runKnowledgeAction } from "../api"
 import { candidateView } from "../client/adapter"
 import CandidateReviewActions from "../client/CandidateReviewActions.vue"
@@ -15,6 +16,7 @@ import { getOwnRegion } from "../role"
 
 const props = defineProps<{ role: RoleCode, selectedId?: string, shareRequested?: boolean }>()
 const emit = defineEmits<{ changed: [], openTodos: [], shareOpened: [] }>()
+const router = useRouter()
 
 const loading = ref(false)
 const queryError = ref("")
@@ -284,7 +286,11 @@ watch(() => props.selectedId, (id) => {
   <!-- 筛选区、分页知识列表和共享范围选择由当前 Tab 自行维护。 -->
   <div v-loading="loading || reviews.loading.value || (!filterOptions.unitType.length && !enumsError)" class="units-tab-layout">
     <div class="module-heading">
-      <div><span class="heading-mark" /><h2>知识单元</h2></div>
+      <div><span class="heading-mark" /><h2>知识单元</h2></div><div class="heading-actions">
+        <el-button type="primary" :disabled="role === 'ex'" @click="router.push('/knowledge-base/new')">
+          ＋ 新增知识
+        </el-button>
+      </div>
     </div>
     <!-- 知识概览：与原型一致的水平统计卡片，点击即按类型筛选 -->
     <div class="kb-sec">

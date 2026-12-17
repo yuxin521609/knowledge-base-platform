@@ -18,7 +18,6 @@ const entry = ref(route.query.mode === "manual" ? "manual" : "")
 const type = ref<UnitTypeCode | "">(clientMode ? "" : unitFilterOptions.unitType.find(option => option.code === route.query.type || option.label === route.query.type)?.code as UnitTypeCode || "case")
 const typeOptions = ref<UnitFilterOptions["unitType"]>([])
 const values = ref<string[]>([])
-const tags = ref<string[]>(["月度运行分析"])
 const taxonomy = ref<Record<string, string[]>>({})
 const saving = ref(false)
 const attachment = ref<File>()
@@ -120,10 +119,6 @@ function pickAttachment(event: Event) {
   attachment.value = file
 }
 
-function toggleTag(tag: string) {
-  tags.value = tags.value.includes(tag) ? tags.value.filter(item => item !== tag) : [...tags.value, tag]
-}
-
 function showUnconfigured() {
   ElMessage.info("暂未配置其他菜单：因素图谱")
 }
@@ -172,7 +167,7 @@ async function save() {
   if (!await confirmAction("保存知识", title)) return
   saving.value = true
   try {
-    await createKnowledgeUnit({ role, type: type.value, title, content, src, scope: tags.value.join("、"), attachmentName: type.value === "case" ? attachment.value?.name : undefined })
+    await createKnowledgeUnit({ role, type: type.value, title, content, src, scope: "", attachmentName: type.value === "case" ? attachment.value?.name : undefined })
     ElMessage.success("知识已录入")
     await backToUnits()
   } catch (error) {
@@ -270,11 +265,6 @@ async function save() {
               </div>
             </el-form-item>
           </el-form>
-          <div v-if="!clientMode" class="tag-options">
-            <span>标签</span><el-button v-for="tag in taxonomy['场景'] || []" :key="tag" size="small" :type="tags.includes(tag) ? 'primary' : 'default'" @click="toggleTag(tag)">
-              {{ tag }}
-            </el-button>
-          </div>
           <div class="form-actions">
             <el-button @click="backToUnits">
               取消
