@@ -86,9 +86,8 @@ refreshOverview()
 <template>
   <!-- 顶部概览与身份选择在父页；五个业务 Tab 各自管理列表和操作状态。 -->
   <div class="app-container knowledge-base-page">
-    <div class="page-heading">
+    <div v-if="overview || (!isMicroApp && !clientMode)" class="page-heading">
       <div class="page-title-row">
-        <h1>知识库</h1>
         <div v-if="overview" class="summary-strip">
           <span>当前范围：<b>{{ overview.scope }}</b></span>
           <span>知识单元 <b>{{ overview.unitCount }}</b> 条</span>
@@ -96,7 +95,7 @@ refreshOverview()
           <span>我的待办 <b>{{ overview.todoCount }}</b> 项</span>
         </div>
       </div>
-      <div class="role-picker">
+      <div v-if="!isMicroApp && !clientMode" class="role-picker">
         <el-tag type="info" effect="plain">
           {{ clientMode ? "后端接口" : useMock ? "演示数据" : "已连接后端" }}
         </el-tag>

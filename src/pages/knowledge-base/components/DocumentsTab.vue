@@ -26,14 +26,11 @@ const previewText = ref("")
 const detailMeta = computed(() => detail.value
   ? [
       ["来源", detail.value.source],
-      ["类型", detail.value.type || "—"],
       ["库房", libraryLabel(detail.value.lib)],
-      ["场景", detail.value.scene || "—"],
       ["上传人", uploader(detail.value)],
       ["上传时间", uploadedAt(detail.value)]
     ]
   : [])
-const detailTag = computed(() => detail.value?.tags.find(tag => tag !== detail.value?.scene) || (!clientMode && mockDocuments ? ({ 外贸关税: "鞋服出口", 农业排灌: "沙地井灌", 高载能: "光伏治沙" } as Record<string, string>)[detail.value?.scene || ""] || "台风过境" : ""))
 const detailPreview = computed(() => clientMode ? detail.value?.candidates.filter(item => item.status === "confirmed").slice(0, 3) || [] : detailUnits.value.length || detail.value?.locked || detail.value?.status !== "已抽取" ? [] : detail.value.candidates.slice(0, 3))
 const detailPublishedCount = computed(() => clientMode ? detail.value?.extractedCount ?? "未提供" : detail.value?.locked || detail.value?.status === "待抽取" ? 0 : detail.value?.extractedCount ?? 0)
 const search = ref("")
@@ -330,13 +327,7 @@ watch(() => props.initialSource, (source) => {
           {{ documentBody(detail) }}
         </div><el-button v-if="!mockDocuments && detail.hasFile" :loading="downloading" @click="downloadFile(detail)">
           下载原文件
-        </el-button><div v-if="!detail.locked" class="detail-chips">
-          <el-tag v-if="detail.status !== '待抽取'" type="success">
-            场景：{{ detail.scene }}
-          </el-tag><el-tag v-if="detailTag" type="success">
-            二级标签：{{ detailTag }}
-          </el-tag>
-        </div><h4>抽出知识单元（{{ detailPublishedCount }}）</h4><div v-if="detailUnits.length || detailPreview.length" class="detail-units">
+        </el-button><h4>抽出知识单元（{{ detailPublishedCount }}）</h4><div v-if="detailUnits.length || detailPreview.length" class="detail-units">
           <div v-for="unit in detailUnits" :key="unit.id">
             <el-tag size="small">
               {{ unit.type }}
@@ -610,11 +601,6 @@ watch(() => props.initialSource, (source) => {
   font-size: 13px;
   line-height: 1.8;
   white-space: pre-line;
-}
-.detail-chips {
-  display: flex;
-  gap: 8px;
-  margin-top: 16px;
 }
 .detail-units > div {
   margin-bottom: 10px;

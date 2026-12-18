@@ -1,14 +1,13 @@
 <script lang="ts" setup>
 import type { Library } from "./client/types"
-import type { Candidate, KnowledgeDocument, KnowledgeType } from "./types"
+import type { Candidate, KnowledgeDocument } from "./types"
 import { useRoute, useRouter } from "vue-router"
-import { clientMode, completeExtraction, getDocument, getDocumentTypeTemplates, mockDocuments, reviewCandidate, startExtraction, uploadDocument } from "./api"
+import { clientMode, completeExtraction, getDocument, mockDocuments, reviewCandidate, startExtraction, uploadDocument } from "./api"
 import { documentView } from "./client/adapter"
 import { getLibrary, upload as uploadClient } from "./client/api"
 import DocumentReview from "./client/DocumentReview.vue"
 import { errorText } from "./client/http"
 import { confirmAction } from "./confirm"
-import { knowledgeTypes } from "./constants"
 import { getKnowledgeRole, getOwnRegion } from "./role"
 
 defineOptions({ name: "KnowledgeBaseUpload" })
@@ -25,7 +24,6 @@ const fileName = ref("")
 const fileSize = ref("")
 const type = ref("常规报告")
 const scenes = ref<string[]>(clientMode ? [] : ["月度运行分析"])
-const selectedTypes = ref<KnowledgeType[]>([])
 const editingId = ref("")
 const editText = ref("")
 const busy = ref(false)
@@ -38,12 +36,6 @@ if (clientMode) {
 }
 const extractionStages = ["上传文档", "解析原文并生成候选知识"]
 
-const templates = ref<Record<string, KnowledgeType[]>>({
-  常规报告: ["研判案例", "事实结论"],
-  专题报告: ["分析方法", "因素机理"],
-  智能问答: ["问答对"],
-  常态分析: ["因素机理"]
-})
 const fromDocument = typeof route.query.documentId === "string"
 const fromNew = route.query.from === "new"
 const backLabel = fromNew ? "返回选择方式" : "返回文档库"
@@ -58,13 +50,6 @@ const currentRole = getOwnRegion()?.provinceName
 const confirmedCount = computed(() => doc.value?.candidates.filter(item => item.status === "confirmed").length || 0)
 const pendingCount = computed(() => doc.value?.candidates.filter(item => item.status === "pending").length || 0)
 
-// 文档类型决定默认抽取模板；编辑已有文档时也会恢复其校核进度。
-if (!clientMode) {
-  getDocumentTypeTemplates().then(({ data }) => {
-    templates.value = data
-    if (doc.value && !selectedTypes.value.length) selectedTypes.value = [...(data[doc.value.type] || [])]
-  })
-}
 if (typeof route.query.documentId === "string") {
   getDocument(route.query.documentId, role).then(({ data }) => {
     doc.value = data
@@ -72,7 +57,6 @@ if (typeof route.query.documentId === "string") {
     fileSize.value = data.size
     type.value = data.type
     scenes.value = [data.scene]
-    selectedTypes.value = [...(templates.value[data.type] || [])]
     if (data.status === "待逐条校核") step.value = 2
   }).catch(error => ElMessage.error(errorText(error)))
 }
@@ -85,12 +69,8 @@ function pickFile(event: Event) {
   fileSize.value = `${(file.size / 1024 / 1024).toFixed(1)} MB`
 }
 
-function toggleType(value: KnowledgeType) {
-  selectedTypes.value = selectedTypes.value.includes(value) ? selectedTypes.value.filter(item => item !== value) : [...selectedTypes.value, value]
-}
-
 async function start() {
-  // 首次进入先上传文档，再按所选模板抽取；已有文档直接重新抽取。
+  // 首次进入先上传文档，再直接抽取文件；已有文档直接重新抽取。
   if (busy.value) return
   if (!fileName.value.trim()) {
     ElMessage.warning("请选择文件")
@@ -114,7 +94,16 @@ async function start() {
       }
       const uploaded = await uploadClient(selectedFile.value, type.value, scenes.value[0])
       doc.value = documentView(uploaded)
-      await router.replace({ path: "/knowledge-base", query: { documentId: uploaded.id } })
+      // 上传完成后仍停留在文档库 Tab 的内嵌流程中，保留来源参数，避免主页面按默认 Tab 渲染知识列表。
+      await router.replace({
+        path: "/knowledge-base",
+        query: {
+          tab: "documents",
+          flow: "upload",
+          documentId: uploaded.id,
+          ...(fromNew ? { from: "new" } : {})
+        }
+      })
       return
     }
     step.value = 1
@@ -123,7 +112,7 @@ async function start() {
       doc.value = (await uploadDocument({ role, name: fileName.value, size: fileSize.value, type: type.value, scene: scenes.value[0], tags: [...scenes.value] }, selectedFile.value)).data
     }
     progressIndex.value = 1
-    const extracted = await startExtraction(doc.value.id, role, selectedTypes.value.length ? selectedTypes.value : undefined)
+    const extracted = await startExtraction(doc.value.id, role)
     doc.value = extracted.data
     step.value = 2
   } catch (error) {
@@ -213,7 +202,7 @@ async function finish() {
     </div>
     <h2>上传文档 → 智能抽取 → 校核入库</h2>
     <div class="step-list">
-      <span v-for="(label, index) in [fromDocument ? '确认抽取模板' : '选择文件', '智能抽取', role === 'qz' || role === 'cf' ? '地市逐条确认' : '逐条校核入库']" :key="label" :class="{ active: step === index, done: step > index }">{{ index + 1 }} {{ label }}</span>
+      <span v-for="(label, index) in [fromDocument ? '确认文件' : '选择文件', '智能抽取', role === 'qz' || role === 'cf' ? '地市逐条确认' : '逐条校核入库']" :key="label" :class="{ active: step === index, done: step > index }">{{ index + 1 }} {{ label }}</span>
     </div>
 
     <section v-if="clientMode && (doc || route.query.documentId)" class="flow-card">
@@ -227,11 +216,6 @@ async function finish() {
             （{{ doc.by }}）
           </template> · 库房 {{ doc.lib }} · 场景 {{ doc.scene }}
         </p>
-        <div class="choice-list template-picker">
-          <strong>抽取模板（{{ type }}预设，可调）：抽成</strong><el-button v-for="item in knowledgeTypes" :key="item" :type="selectedTypes.includes(item) ? 'primary' : 'default'" round @click="toggleType(item)">
-            {{ item }}
-          </el-button>
-        </div>
       </div>
       <div v-else class="file-picker">
         <label class="file-plus" title="选择文件">＋<input type="file" accept=".pdf,.docx,.xlsx" @change="pickFile"></label>
@@ -244,7 +228,7 @@ async function finish() {
         入库到：<strong>{{ clientMode ? '由平台登录身份确定' : currentRole }}</strong> {{ role === 'fj' || role === 'md' ? '本省确认后直接入省级库；后验验证后可申请全网共享' : '本单位确认后可继续流转' }}
       </div>
       <el-button type="primary" :loading="busy" @click="start">
-        {{ doc ? '按所选模板抽取' : '上传并智能抽取' }}
+        {{ doc ? '直接抽取' : '上传并智能抽取' }}
       </el-button>
     </section>
 
@@ -431,9 +415,6 @@ h2 {
 .document-summary > .flow-hint {
   margin: 0;
 }
-.template-picker > strong {
-  font-size: 14px;
-}
 .extract-card {
   width: min(100%, 860px);
   gap: 10px;
@@ -547,8 +528,7 @@ h2 {
   margin: 0;
 }
 .form-section .choice-list :deep(.kb-button.is-round),
-.file-picker .choice-list :deep(.kb-button.is-round),
-.template-picker :deep(.kb-button.is-round) {
+.file-picker .choice-list :deep(.kb-button.is-round) {
   min-height: 36px;
   padding: 7px 15px;
   border-radius: 20px;

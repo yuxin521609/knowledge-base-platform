@@ -206,7 +206,7 @@ export function syncPublishedDocuments(role: RoleCode) {
 
 export function startExtraction(id: string, role: RoleCode, selectedTypes?: KnowledgeType[]) {
   return call<KnowledgeDocument>(
-    { url: `knowledge/documents/${encodeURIComponent(id)}/extractions`, method: "post", data: { selectedTypes }, timeout: 160000 },
+    { url: `knowledge/documents/${encodeURIComponent(id)}/extractions`, method: "post", ...(selectedTypes?.length ? { data: { selectedTypes } } : {}), timeout: 160000 },
     () => mock.startExtractionApi(id, role, selectedTypes)
   )
 }
