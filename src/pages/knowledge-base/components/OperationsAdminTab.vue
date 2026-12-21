@@ -1,58 +1,77 @@
 <script setup lang="ts">
-import { clientMode } from "../api"
+import type { PermissionUser } from "../types"
+import { downloadOperationTemplate, getOperationExperts, previewOperationExperts, saveOperationExperts } from "../api"
 
-const expertActionsAvailable = computed(() => !clientMode)
-interface Expert { name: string, organization: string, role: string }
-const experts = ref<Expert[]>([
-  { name: "张明", organization: "国家电网有限公司", role: "柔性专家" },
-  { name: "李静", organization: "国网福建省电力有限公司", role: "柔性专家" },
-  { name: "王强", organization: "国网福建省电力有限公司泉州供电公司", role: "柔性专家" },
-  { name: "王教授", organization: "国网福建省电力有限公司", role: "柔性专家" }
-])
+const expertActionsAvailable = true
+type Expert = PermissionUser & { organization?: string, version?: string }
+const experts = ref<Expert[]>([])
+const organizations = ref<string[]>([])
+const roles = ref<string[]>([])
+const loading = ref(false)
 const expertDialog = ref<"add" | "edit" | "import">()
-const editingExpert = ref<Expert>()
-const expertForm = reactive<Expert>({ name: "", organization: "国家电网有限公司", role: "柔性专家" })
+const editingExpert = ref<Pick<Expert, "name" | "organization" | "role">>()
+const expertForm = reactive<Expert>({ id: "", name: "", org: "", organization: "", role: "expert", until: "", status: "" })
 const importFile = ref<File>()
-const organizations = ["国家电网有限公司", "国网福建省电力有限公司", "国网福建省电力有限公司泉州供电公司"]
+async function loadExperts() {
+  loading.value = true
+  try {
+    const result = (await getOperationExperts()).data
+    experts.value = result.items.map(item => ({ ...item, organization: item.org }))
+    organizations.value = result.organizations
+    roles.value = result.roles
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "加载专家名册失败")
+  } finally {
+    loading.value = false
+  }
+}
+void loadExperts()
 
 function openExpertDialog(mode: "add" | "edit", expert?: Pick<Expert, "name" | "organization" | "role">) {
   expertDialog.value = mode
   editingExpert.value = expert
   expertForm.name = expert?.name || ""
-  expertForm.organization = expert?.organization || "国家电网有限公司"
-  expertForm.role = expert?.role || "柔性专家"
+  expertForm.organization = expert?.organization || organizations.value[0] || ""
+  expertForm.org = expertForm.organization
+  expertForm.role = expert?.role || roles.value[0] || "expert"
 }
 
-function saveExpert() {
+async function saveExpert() {
   if (!expertForm.name.trim()) return ElMessage.warning("请输入专家姓名")
-  if (editingExpert.value) Object.assign(editingExpert.value, { ...expertForm, name: expertForm.name.trim() })
-  else experts.value.push({ ...expertForm, name: expertForm.name.trim() })
+  await saveOperationExperts([{ ...expertForm, name: expertForm.name.trim(), org: expertForm.organization }])
+  await loadExperts()
   expertDialog.value = undefined
   ElMessage.success(editingExpert.value ? "已保存专家信息" : "已新增专家")
 }
 
-function importExperts() {
+async function importExperts() {
   if (!importFile.value) return ElMessage.warning("请选择 Excel 文件")
-  experts.value.push({ name: "导入专家", organization: "国网福建省电力有限公司", role: "柔性专家" })
+  const preview = (await previewOperationExperts(importFile.value)).data
+  if (preview.errors.length) return ElMessage.error(`导入文件有 ${preview.errors.length} 行错误`)
+  await saveOperationExperts(preview.items)
+  await loadExperts()
   expertDialog.value = undefined
   importFile.value = undefined
   ElMessage.success("已导入 Mock 专家数据")
 }
 
-function downloadTemplate() {
-  const content = "姓名,所属组织,角色\n张三,国家电网有限公司,柔性专家\n李四,国网福建省电力有限公司,省公司分析专责\n"
-  const url = URL.createObjectURL(new Blob([`\ufeff${content}`], { type: "text/csv;charset=utf-8" }))
+async function downloadTemplate() {
+  const blob = await downloadOperationTemplate()
+  const url = URL.createObjectURL(blob)
   const link = document.createElement("a")
   link.href = url
-  link.download = "专家导入模板.csv"
+  link.download = "专家导入模板.xlsx"
   link.click()
   URL.revokeObjectURL(url)
 }
 
 async function removeExpert(name: string) {
   await ElMessageBox.confirm(`确定回收专家“${name}”吗？`, "回收确认", { type: "warning", confirmButtonText: "确认回收", cancelButtonText: "取消" })
-  experts.value = experts.value.filter(item => item.name !== name)
-  ElMessage.success("已移除 Mock 专家")
+  const expert = experts.value.find(item => item.name === name)
+  if (!expert) return
+  await saveOperationExperts([{ id: expert.id, version: expert.version, enabled: false }])
+  await loadExperts()
+  ElMessage.success("已回收专家权限")
 }
 </script>
 
@@ -63,7 +82,7 @@ async function removeExpert(name: string) {
     </div>
 
     <el-alert
-      :title="clientMode ? '专家目录接口尚未提供，当前仅展示运营页面结构。' : '当前使用 Mock 专家数据，可直接测试新增、导入和移除流程。'"
+      title="专家名册与权限维护"
       type="info"
       :closable="false"
       show-icon
@@ -122,7 +141,7 @@ async function removeExpert(name: string) {
         </el-form-item>
         <el-form-item label="角色">
           <el-select v-model="expertForm.role" style="width: 100%">
-            <el-option label="国网总部·知识运营组" value="国网总部·知识运营组" /><el-option label="省公司·分析专责" value="省公司·分析专责" /><el-option label="地市公司·分析专责" value="地市公司·分析专责" /><el-option label="柔性专家" value="柔性专家" />
+            <el-option v-for="item in roles" :key="item" :label="item" :value="item" />
           </el-select>
         </el-form-item>
         <el-form-item :label="expertDialog === 'edit' ? '变更原因' : '备注'">
