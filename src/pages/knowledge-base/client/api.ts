@@ -38,7 +38,7 @@ export function upload(file: File, kind: string, scene?: string) {
   return send<DocumentRecord>(`/documents?${query}`, { method: "POST", data: file, transformRequest: [data => data], headers: { "Content-Type": "application/octet-stream" }, timeout: 160000 })
 }
 export const extract = (id: string, provider: Library["extract_provider"], restart = false) => json<DocumentRecord>(`${docPath(id)}/extract`, { provider, restart }, 12000, 180000)
-export const getDocument = (id: string) => send<DocumentRecord>(docPath(id))
+export const getDocument = (id: string) => send<DocumentRecord>(`${docPath(id)}/workspace`)
 export function previewDocument(id: string) {
   return send<{
     text: string
@@ -46,7 +46,7 @@ export function previewDocument(id: string) {
   }>(`${docPath(id)}/preview`)
 }
 export const originalPath = (id: string) => `${docPath(id)}/original`
-export const manualEntry = (body: ManualEntry) => json<DocumentRecord>("/manual-entries", body)
+export const manualEntry = (body: ManualEntry) => json<DocumentRecord>("/manual-form", body)
 export function reviewCandidate(id: string, body: {
   candidate: string
   version: string

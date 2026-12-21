@@ -7,7 +7,7 @@ const debugToken = import.meta.env.DEV ? import.meta.env.VITE_CLIENT_DEBUG_TOKEN
 const workflowToken = import.meta.env.DEV ? import.meta.env.VITE_CLIENT_DEBUG_WORKFLOW_TOKEN?.trim().replace(/^Bearer\s+/i, "") : undefined
 const client = axios.create({ baseURL, timeout: 30000, withCredentials: true })
 client.interceptors.request.use((config) => {
-  const workflow = /^\/(?:library|categories|taxonomy|documents|manual-entries|sharing)(?:[/?]|$)/.test(config.url || "")
+  const workflow = /^\/(?:library|categories|taxonomy|documents|manual-form|sharing)(?:[/?]|$)/.test(config.url || "")
   const token = workflow ? workflowToken || debugToken : debugToken
   if (token) config.headers.set("Authorization", `Bearer ${token}`)
   return config

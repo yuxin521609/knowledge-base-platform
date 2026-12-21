@@ -166,7 +166,7 @@ describe("后端接口契约", () => {
     await api.reviewCandidate(documentId, { candidate: "triple_test", version: "d".repeat(64), decision: "approved", category_id: "F.2" })
     await api.publishDocument(documentId)
     const configs = adapter.mock.calls.map(([config]) => config)
-    expect(configs.map(config => [config.method, config.url])).toEqual([["get", "/documents"], ["get", `/documents/${documentId}`], ["post", `/documents/${documentId}/extract`], ["post", `/documents/${documentId}/review`], ["post", `/documents/${documentId}/publish`]])
+    expect(configs.map(config => [config.method, config.url])).toEqual([["get", "/documents"], ["get", `/documents/${documentId}/workspace`], ["post", `/documents/${documentId}/extract`], ["post", `/documents/${documentId}/review`], ["post", `/documents/${documentId}/publish`]])
     expect(configs.every(config => config.baseURL === "/api/v1/knowledge" && config.withCredentials)).toBe(true)
     expect(configs.every(config => !config.headers.has("Authorization") && !config.headers.has("X-Knowledge-Role"))).toBe(true)
     expect(JSON.parse(configs[2].data)).toEqual({ provider: "intranet", restart: false })
@@ -196,7 +196,7 @@ describe("后端接口契约", () => {
     const revised = JSON.parse(adapter.mock.calls[1][0].data)
     expect(revised).toMatchObject({ kind: "observation", time_text: "2026年10月上旬", region: "山东", category_id: "F.2", quotes: ["原文引文"], version: "d".repeat(64) })
     expect(revised).not.toHaveProperty("action")
-    expect(adapter.mock.calls[0][0].url).toBe("/manual-entries")
+    expect(adapter.mock.calls[0][0].url).toBe("/manual-form")
   })
   it("上下文追问、纯条件检索和采用请求保留后端原始标识", async () => {
     const api = await import("@/pages/knowledge-base/client/api")
@@ -229,7 +229,7 @@ describe("后端接口契约", () => {
   })
   it("按UTF8字节拒绝超限请求，不静默截断正文", async () => {
     const { json } = await import("@/pages/knowledge-base/client/http")
-    await expect(json("/manual-entries", { content: "中".repeat(5000) })).rejects.toThrow("12000")
+    await expect(json("/manual-form", { content: "中".repeat(5000) })).rejects.toThrow("12000")
     expect(adapter).not.toHaveBeenCalled()
   })
   it("服务401读取嵌套错误和请求编号，不触发自有登录事件或重试写入", async () => {

@@ -33,7 +33,8 @@ client.interceptors.response.use(
   },
   (error) => {
     if (error.response?.status === 401) window.dispatchEvent(new Event("knowledge-base:unauthorized"))
-    const message = error.response?.data?.message
+    const body = error.response?.data
+    const message = body?.error?.message || body?.message
     if (typeof message === "string" && message.trim()) error.message = message
     return Promise.reject(error)
   }

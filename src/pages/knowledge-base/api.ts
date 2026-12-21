@@ -139,7 +139,7 @@ export async function createKnowledgeUnit(input: Omit<CreateUnitInput, "type"> &
   const type = unitFilterOptions.unitType.find(option => option.code === input.type)?.storedValue as KnowledgeType | undefined
   if (!type) throw new Error("知识类型枚举值不存在")
   return request<ApiResponseData<{ id: string, type?: string, review_level: string, recognition_level: string, next_view?: string, candidate?: unknown }>>({
-    url: "manual-entries",
+    url: "manual-form",
     method: "post",
     data: {
       type,
