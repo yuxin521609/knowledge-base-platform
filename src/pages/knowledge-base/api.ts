@@ -284,6 +284,14 @@ export function getTodos(role: RoleCode, page = 1, pageSize = 10) {
   ).then(withTodoTags)
 }
 
+export function getAvailableExperts(params?: { keyword?: string, page?: number }) {
+  return request<ApiResponseData<{ items: { id: string, name: string, org: string, region?: string, specialty?: string, certification_count_365d?: number, hit_rate?: number | null }[], total: number, page: number, page_size: number, has_more: boolean }>>({
+    url: "experts",
+    method: "get",
+    params
+  })
+}
+
 export function handleExpertMention(input: { role: RoleCode, reply?: string, transfer?: string[] }) {
   return call<{ reply?: string, transfer?: string[] }>(
     { url: "knowledge/todos/expert-mention", method: "post", data: input },

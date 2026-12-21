@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import type { RoleCode, TodoItem, UnitAction } from "../types"
-import { completeSupplement, confirmSupplement, decideDocumentAccess, getOperationList, getTodos, handleAccess, handleExpertMention, manageTaxonomy, resolveTag, runKnowledgeAction } from "../api"
+import { completeSupplement, confirmSupplement, decideDocumentAccess, getAvailableExperts, getOperationList, getTodos, handleAccess, handleExpertMention, manageTaxonomy, resolveTag, runKnowledgeAction } from "../api"
 import { useInfinitePage } from "../composables/useInfinitePage"
 import { confirmAction } from "../confirm"
 import { actionLabels, stageLabel } from "../constants"
@@ -26,7 +26,7 @@ const activeTodo = ref<TodoItem>()
 const expertAction = ref<"approve-province-expert" | "request-expert">("approve-province-expert")
 const expertPurpose = ref<"certify" | "transfer">("certify")
 const expertReply = ref("")
-const expertNames = [
+const expertNames = ref([
   { name: "王教授", province: "福建", speciality: "纺织、外贸、出口订单传导", count: 46, hit: "87%" },
   { name: "陈研究员", province: "福建", speciality: "电力负荷、气温敏感性", count: 32, hit: "85%" },
   { name: "赵高工", province: "蒙东", speciality: "农业排灌、水量电量换算", count: 28, hit: "88%" },
@@ -34,12 +34,17 @@ const expertNames = [
   { name: "吴工", province: "江苏", speciality: "高载能、钢铁行业用电", count: 39, hit: "84%" },
   { name: "李研究员", province: "通用库", speciality: "预测模型、规则校核", count: 53, hit: "89%" },
   { name: "周教授", province: "通用库", speciality: "产业链传导、因素区间", count: 41, hit: "87%" }
-]
+])
 const chosenExperts = ref<string[]>([])
 const expertGroups = ref<string[]>([])
 const expertQuery = ref("")
-const filteredExperts = computed(() => expertNames.filter(item => `${item.name}${item.province}${item.speciality}`.includes(expertQuery.value.trim())))
-const selectedExpertNames = computed(() => [...new Set([...expertNames.filter(item => expertGroups.value.includes(item.province)).map(item => item.name), ...chosenExperts.value])])
+void getAvailableExperts().then((result) => {
+  expertNames.value = result.data.items.map(item => ({ name: item.name, province: item.region || "", speciality: item.specialty || "", count: item.certification_count_365d || 0, hit: item.hit_rate == null ? "—" : `${item.hit_rate}%`, id: item.id }))
+}).catch(() => {
+  expertNames.value = []
+})
+const filteredExperts = computed(() => expertNames.value.filter(item => `${item.name}${item.province}${item.speciality}`.includes(expertQuery.value.trim())))
+const selectedExpertNames = computed(() => [...new Set([...expertNames.value.filter(item => expertGroups.value.includes(item.province)).map(item => item.name), ...chosenExperts.value])])
 function toggleExpertGroup(province: string) {
   expertGroups.value = expertGroups.value.includes(province) ? expertGroups.value.filter(item => item !== province) : [...expertGroups.value, province]
 }
