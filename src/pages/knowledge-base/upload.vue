@@ -8,7 +8,7 @@ import { getLibrary, upload as uploadClient } from "./client/api"
 import DocumentReview from "./client/DocumentReview.vue"
 import { errorText } from "./client/http"
 import { confirmAction } from "./confirm"
-import { getKnowledgeRole, getOwnRegion } from "./role"
+import { getKnowledgeRole } from "./role"
 
 defineOptions({ name: "KnowledgeBaseUpload" })
 
@@ -44,9 +44,6 @@ function goBack() {
   return router.push(fromNew ? { path: "/knowledge-base", query: { tab: "units" } } : { path: "/knowledge-base", query: { tab: "documents" } })
 }
 
-const currentRole = getOwnRegion()?.provinceName
-  ? `${getOwnRegion()?.cityName ? `${getOwnRegion()?.cityName}市 → ` : ""}${getOwnRegion()?.provinceName}省级库`
-  : ({ fj: "福建省级库", qz: "泉州市 → 福建省级库", md: "蒙东省级库", cf: "赤峰市 → 蒙东省级库", hq: "通用库（总部）", ex: "通用库（专家贡献需总部确认）" })[role]
 const confirmedCount = computed(() => doc.value?.candidates.filter(item => item.status === "confirmed").length || 0)
 const pendingCount = computed(() => doc.value?.candidates.filter(item => item.status === "pending").length || 0)
 
@@ -224,9 +221,6 @@ async function finish() {
         <span v-if="selectedFile" class="selected-file">已选择：{{ fileName }}</span>
       </div>
       <div class="form-section" />
-      <div class="library-note">
-        入库到：<strong>{{ clientMode ? '由平台登录身份确定' : currentRole }}</strong> {{ role === 'fj' || role === 'md' ? '本省确认后直接入省级库；后验验证后可申请全网共享' : '本单位确认后可继续流转' }}
-      </div>
       <el-button type="primary" :loading="busy" @click="start">
         {{ doc ? '直接抽取' : '上传并智能抽取' }}
       </el-button>

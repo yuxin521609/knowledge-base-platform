@@ -53,6 +53,11 @@ const shareProvinces = ref<string[]>([])
 const provinces = ["北京", "天津", "河北", "山西", "辽宁", "吉林", "黑龙江", "上海", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南", "广东", "广西", "海南", "重庆", "四川", "贵州", "云南", "陕西", "甘肃", "新疆", "蒙东"]
 const desensitized = ref(true)
 const keepLocal = ref(true)
+
+async function openManualEntry() {
+  await router.push({ path: "/knowledge-base", query: { tab: "units", flow: "manual", mode: "manual" } })
+  newDialog.value = false
+}
 // 列表按页请求，每页只获取 10 条。
 const pageSize = ref(10)
 const countOf = (code: string) => clientMode ? "—" : code === "all" ? Object.values(counts.value).reduce((sum, count) => sum + (count || 0), 0) : counts.value[code as UnitTypeCode] || 0
@@ -503,7 +508,7 @@ watch(() => props.selectedId, (id) => {
           <span>适用于月报、专题报告、问答记录和常态分析，按模板抽取知识单元。</span>
           <span class="new-entry-icon">⇧</span>
         </button>
-        <button class="new-entry-card" type="button" @click="newDialog = false; router.push({ path: '/knowledge-base/new', query: { mode: 'manual' } })">
+        <button class="new-entry-card" type="button" @click="openManualEntry">
           <strong>手动录入</strong>
           <span>没有现成文档时，按知识类型填写内容，直接创建知识单元。</span>
           <span class="new-entry-icon">✎</span>

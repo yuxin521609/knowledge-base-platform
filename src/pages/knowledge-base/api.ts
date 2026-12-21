@@ -10,13 +10,12 @@ import * as mock from "./mock"
 export const clientMode = clientAdapter.clientMode
 
 /** 独立开发模式走本地后端；演示与子应用模式仍可使用本地 Mock。 */
-const useMock = import.meta.env.VITE_KB_MOCK !== "false"
-export const mockDocuments = !clientMode && useMock
+const useMock = false
+export const mockDocuments = false
 
 /** Mock 与后端使用相同的业务响应结构。 */
-function call<T>(config: AxiosRequestConfig, local: () => Promise<ApiResponseData<T>>) {
-  if (clientMode) return clientAdapter.legacyRequest<T>(config)
-  return useMock ? local() : request<ApiResponseData<T>>(config)
+function call<T>(config: AxiosRequestConfig, _local: () => Promise<ApiResponseData<T>>) {
+  return request<ApiResponseData<T>>(config)
 }
 
 /** 演示数据沿用真实接口的分页结构，切换环境后页面逻辑保持一致。 */
@@ -81,7 +80,6 @@ export function manageTaxonomy(input: TaxonomyActionInput) {
 // 知识单元查询和操作。
 let filterOptionsRequest: Promise<ApiResponseData<UnitFilterOptions>> | undefined
 export function getUnitFilterOptions() {
-  if (clientMode) return Promise.resolve(clientAdapter.result(clientAdapter.clientFilterOptions))
   if (!filterOptionsRequest) {
     filterOptionsRequest = call<UnitFilterOptions>(
       { url: "knowledge/units/filter-options", method: "get" },
@@ -100,9 +98,17 @@ export function getUnitFilterOptions() {
 }
 
 export async function getKnowledgeUnits(filters: UnitFilters): Promise<ApiResponseData<UnitPage>> {
-  if (clientMode) return clientAdapter.listUnits(filters)
-  const { role, ...data } = filters
-  if (!useMock) return request<ApiResponseData<UnitPage>>({ url: "knowledge/units/list-page", method: "post", data })
+  if (!useMock) {
+    return request<ApiResponseData<UnitPage>>({ url: "pages/units", method: "get", params: {
+      page: filters.page || 1,
+      page_size: filters.pageSize || 10,
+      keyword: filters.keyword,
+      scope: filters.lib === "pub" ? "common" : filters.lib === "mine" ? "local" : undefined,
+      origin: filters.knowledgeSource,
+      review_level: filters.knowledgeStatus,
+      knowledge_type: filters.type === "all" ? undefined : filters.type
+    } })
+  }
   const selectedType = unitFilterOptions.unitType.find(option => option.code === filters.type)?.storedValue
   const selectedSource = unitFilterOptions.unitSource.find(option => option.code === filters.source)?.storedValue
   const all = (await mock.getKnowledgeUnitsApi({ ...filters, type: "all", source: filters.source === "all" ? "all" : selectedSource })).data
@@ -130,14 +136,20 @@ export function getKnowledgeUnit(id: string, role: RoleCode) {
 }
 
 export async function createKnowledgeUnit(input: Omit<CreateUnitInput, "type"> & { type: UnitTypeCode }) {
-  if (clientMode) return clientAdapter.unavailable("原自由正文录入，请使用结构化录入表单")
-  const { role, ...data } = input
-  if (useMock) {
-    const type = unitFilterOptions.unitType.find(option => option.code === input.type)?.storedValue as KnowledgeType | undefined
-    if (!type) throw new Error("知识类型枚举值不存在")
-    return mock.createKnowledgeUnitApi({ ...input, type })
-  }
-  return request<ApiResponseData<UnitView>>({ url: "knowledge/units/add", method: "post", data })
+  const type = unitFilterOptions.unitType.find(option => option.code === input.type)?.storedValue as KnowledgeType | undefined
+  if (!type) throw new Error("知识类型枚举值不存在")
+  return request<ApiResponseData<{ id: string, type?: string, review_level: string, recognition_level: string, next_view?: string, candidate?: unknown }>>({
+    url: "manual-entries",
+    method: "post",
+    data: {
+      type,
+      title: input.title,
+      content: input.content,
+      source: input.src,
+      category_branch: input.categoryBranch,
+      manual_meta: { scope: input.scope }
+    }
+  })
 }
 
 export function runKnowledgeAction(input: UnitActionInput) {
@@ -146,15 +158,13 @@ export function runKnowledgeAction(input: UnitActionInput) {
 }
 
 export function getDocuments(filters: DocumentFilters) {
-  const { role, ...data } = filters
-  return call<Page<DocumentView>>({ url: "knowledge/documents/list-page", method: "post", data: { page: 1, pageSize: 10, ...data } }, async () => localPage((await mock.getDocumentsApi(filters)).data, filters.page, filters.pageSize))
+  return call<Page<DocumentView>>({ url: "pages/documents", method: "get", params: { page: filters.page || 1, page_size: filters.pageSize || 10, keyword: filters.keyword, scope: filters.lib === "pub" ? "common" : filters.lib === "mine" ? "local" : undefined, source: filters.source, status: filters.status } }, async () => localPage((await mock.getDocumentsApi(filters)).data, filters.page, filters.pageSize))
 }
 
 export function getDocumentStatistics(role: RoleCode) {
-  return call<DocumentStatistics>(
-    { url: "knowledge/documents/statistics", method: "get" },
-    () => mock.getDocumentStatisticsApi(role)
-  )
+  if (clientMode) return Promise.resolve(clientAdapter.result({ documents: 0, extracted: 0, citations: 0, byType: [] } as DocumentStatistics))
+  if (useMock) return mock.getDocumentStatisticsApi(role)
+  return request<ApiResponseData<{ statistics?: { synced_documents?: number, extracted_units?: number, monthly_citations?: number, by_type?: { type: string, count: number }[] } }>>({ url: "pages/documents", method: "get", params: { page: 1, page_size: 1 } }).then(response => ({ ...response, data: { documents: response.data.statistics?.synced_documents || 0, extracted: response.data.statistics?.extracted_units || 0, citations: response.data.statistics?.monthly_citations || 0, byType: response.data.statistics?.by_type || [] } }))
 }
 
 // 演示文档的关联知识来自同一份演示数据，避免混入后端知识。
@@ -164,7 +174,7 @@ export function getDocumentKnowledgeUnits(role: RoleCode) {
 
 export function getDocument(id: string, role: RoleCode) {
   return call<KnowledgeDocument>(
-    { url: `knowledge/documents/${encodeURIComponent(id)}/detail`, method: "post" },
+    { url: `documents/${encodeURIComponent(id)}/workspace`, method: "get" },
     () => mock.getDocumentApi(id, role)
   )
 }
@@ -185,40 +195,41 @@ export function decideDocumentAccess(sourceId: string, granted: boolean, reason?
 /** 真实模式提交文件内容；Mock 仅保存文件元数据。 */
 export function uploadDocument(input: UploadDocumentInput, file?: File) {
   if (mockDocuments) return mock.uploadDocumentApi(input)
-  const form = new FormData()
-  if (file) form.append("file", file)
-  form.append("name", input.name)
-  form.append("type", input.type)
-  form.append("scene", input.scene)
-  input.tags.forEach(tag => form.append("tags", tag))
-  return request<ApiResponseData<KnowledgeDocument>>({ url: "knowledge/documents/upload", method: "post", data: form })
+  if (!file) throw new Error("请选择要上传的文件")
+  return request<ApiResponseData<KnowledgeDocument>>({
+    url: `documents?filename=${encodeURIComponent(input.name)}&kind=${encodeURIComponent(input.type)}&scene=${encodeURIComponent(input.scene)}`,
+    method: "post",
+    headers: { "Content-Type": "application/octet-stream" },
+    data: file
+  })
 }
 
 /** 从后端下载已上传文档的原文件。 */
-export const downloadDocument = (id: string) => clientMode ? downloadBlob(originalPath(id)) : request<Blob>({ url: `knowledge/documents/${encodeURIComponent(id)}/file/download`, method: "post", responseType: "blob" })
+export const downloadDocument = (id: string) => clientMode ? downloadBlob(originalPath(id)) : request<Blob>({ url: `documents/${encodeURIComponent(id)}/original`, method: "get", responseType: "blob" })
 
 export function syncPublishedDocuments(role: RoleCode) {
   return call<number>(
-    { url: "knowledge/documents/sync-published", method: "post" },
+    { url: "achievements/run", method: "post", data: {} },
     () => mock.syncPublishedDocumentsApi(role)
   )
 }
 
 export function startExtraction(id: string, role: RoleCode, selectedTypes?: KnowledgeType[]) {
   return call<KnowledgeDocument>(
-    { url: `knowledge/documents/${encodeURIComponent(id)}/extractions`, method: "post", ...(selectedTypes?.length ? { data: { selectedTypes } } : {}), timeout: 160000 },
+    { url: `documents/${encodeURIComponent(id)}/extract`, method: "post", data: {}, timeout: 160000 },
     () => mock.startExtractionApi(id, role, selectedTypes)
   )
 }
 
 export function reviewCandidate(input: { documentId: string, candidateId: string, role: RoleCode, action: "confirm" | "discard" | "undo", content?: string, reason?: string }) {
   const { role, documentId, candidateId, ...data } = input
-  return call<KnowledgeDocument>({ url: `knowledge/documents/${encodeURIComponent(documentId)}/candidates/${encodeURIComponent(candidateId)}`, method: "post", data }, () => mock.reviewCandidateApi(input))
+  const decision = input.action === "confirm" ? "confirm" : input.action === "discard" ? "discard" : "undo"
+  return call<KnowledgeDocument>({ url: `documents/${encodeURIComponent(documentId)}/review`, method: "post", data: { candidate: candidateId, decision, content: data.content, note: data.reason } }, () => mock.reviewCandidateApi(input))
 }
 
 export function completeExtraction(id: string, role: RoleCode) {
   return call<number>(
-    { url: `knowledge/documents/${encodeURIComponent(id)}/complete`, method: "post" },
+    { url: `documents/${encodeURIComponent(id)}/publish`, method: "post", data: {} },
     () => mock.completeExtractionApi(id, role)
   )
 }
@@ -267,9 +278,8 @@ function withTodoTags(response: ApiResponseData<Page<TodoItem>>): ApiResponseDat
 }
 
 export function getTodos(role: RoleCode, page = 1, pageSize = 10) {
-  if (clientMode) return mock.getTodosApi(role).then(response => withTodoTags({ ...response, data: localPage(response.data, page, pageSize).data }))
   return call<Page<TodoItem>>(
-    { url: "knowledge/todos/list-page", method: "post", data: { page, pageSize } },
+    { url: "pages/todos", method: "get", params: { page, page_size: pageSize } },
     async () => localPage((await mock.getTodosApi(role)).data, page, pageSize)
   ).then(withTodoTags)
 }
@@ -309,12 +319,37 @@ export function handleAccess(input: { role: RoleCode, key: string, granted: bool
 
 export function getOperations(role: RoleCode) {
   return call<Pick<OperationsData, "kpis" | "taxonomy" | "home">>(
-    { url: "knowledge/operations", method: "get" },
+    { url: "pages/operations", method: "get" },
     async () => {
       const { data: { kpis, taxonomy, home }, ...response } = await mock.getOperationsApi(role)
       return { ...response, data: { kpis, taxonomy, home } }
     }
   )
+}
+
+export function getOperationExperts() {
+  return call<{ total: number, items: PermissionUser[], organizations: string[], roles: string[] }>(
+    { url: "pages/operations", method: "get" },
+    async () => ({ code: 0, data: { total: 0, items: [], organizations: [], roles: [] }, message: "操作成功" })
+  )
+}
+
+export function saveOperationExperts(items: Array<Partial<PermissionUser> & { id?: string, version?: string, change_reason?: string, enabled?: boolean }>) {
+  return call<{ ids: string[], success_count: number, failure_count: number }>(
+    { url: "operations/save", method: "post", data: { items } },
+    async () => ({ code: 0, data: { ids: [], success_count: items.length, failure_count: 0 }, message: "操作成功" })
+  )
+}
+
+export function previewOperationExperts(file: File) {
+  return call<{ total: number, valid_count: number, failure_count: number, items: PermissionUser[], errors: unknown[] }>(
+    { url: "operations/preview", method: "post", headers: { "Content-Type": "application/octet-stream" }, data: file },
+    async () => ({ code: 0, data: { total: 0, valid_count: 0, failure_count: 0, items: [], errors: [] }, message: "操作成功" })
+  )
+}
+
+export function downloadOperationTemplate() {
+  return request<Blob>({ url: "operations/template", method: "get", responseType: "blob" })
 }
 
 type OperationList = "rank" | "tasks" | "extensions" | "taxonomyVersions" | "typeRequests" | "reminders" | "rules"

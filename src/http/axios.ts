@@ -1,6 +1,6 @@
 import type { AxiosRequestConfig } from "axios"
 import axios from "axios"
-import { getAuthToken } from "@/auth/session"
+import { getAuthToken, getBackendSession, getHostSession } from "@/auth/session"
 
 // 所有业务接口共用一个 Axios 实例，地址由环境变量控制。
 const client = axios.create({ baseURL: import.meta.env.VITE_BASE_URL, timeout: 10000 })
@@ -9,6 +9,15 @@ const client = axios.create({ baseURL: import.meta.env.VITE_BASE_URL, timeout: 1
 client.interceptors.request.use((config) => {
   const token = getAuthToken()
   if (token) config.headers.set("Authorization", `Bearer ${token}`)
+  const session = getHostSession() || getBackendSession()?.user
+  const role = session?.role
+  if (role) config.headers.set("X-Knowledge-Role", role === "province" ? "province" : role === "city" ? "city" : role)
+  if (session && "userName" in session && typeof session.userName === "string") config.headers.set("X-Knowledge-Actor", session.userName)
+  if (session && "username" in session && typeof session.username === "string") config.headers.set("X-Knowledge-Actor", session.username)
+  if (session && "userId" in session && typeof session.userId === "string") config.headers.set("X-Knowledge-Identity", session.userId)
+  if (session && "id" in session && typeof session.id === "string") config.headers.set("X-Knowledge-Identity", session.id)
+  if (session && "provinceName" in session && typeof session.provinceName === "string") config.headers.set("X-Knowledge-Province", session.provinceName)
+  if (session && "cityName" in session && typeof session.cityName === "string") config.headers.set("X-Knowledge-City", session.cityName)
   return config
 })
 

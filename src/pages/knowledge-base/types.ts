@@ -86,6 +86,7 @@ export interface CreateUnitInput {
   content: string
   src: string
   scope: string
+  categoryBranch?: string
   attachmentName?: string
 }
 
@@ -133,6 +134,7 @@ export interface DocumentFilters {
   lib?: string
   type?: string
   source?: string
+  status?: string
   keyword?: string
   page?: number
   pageSize?: number

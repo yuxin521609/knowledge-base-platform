@@ -8,7 +8,7 @@ const routes = [
   { path: "/", redirect: "/knowledge-base" },
   { path: "/login", redirect: "/knowledge-base" },
   { path: "/knowledge-base", component: () => import("@/pages/knowledge-base/index.vue") },
-  { path: "/knowledge-base/new", redirect: "/knowledge-base?tab=units" },
+  { path: "/knowledge-base/new", component: () => import("@/pages/knowledge-base/new.vue") },
   { path: "/knowledge-base/upload", redirect: (to: RouteLocationGeneric) => ({ path: "/knowledge-base", query: { tab: "documents", flow: "upload", ...to.query } }) },
   { path: "/:pathMatch(.*)*", redirect: "/knowledge-base" }
 ]

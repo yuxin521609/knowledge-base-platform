@@ -8,6 +8,7 @@ import DocumentsTab from "./components/DocumentsTab.vue"
 import OperationsAdminTab from "./components/OperationsAdminTab.vue"
 import TodosTab from "./components/TodosTab.vue"
 import UnitsTab from "./components/UnitsTab.vue"
+import NewTab from "./new.vue"
 import { getKnowledgeRole, getOwnRegion, roles } from "./role"
 import UploadTab from "./upload.vue"
 
@@ -111,9 +112,10 @@ refreshOverview()
     </div>
 
     <el-card shadow="never" class="tabs-card">
-      <el-tabs v-model="activeTab" class="business-tabs" :class="{ 'fixed-list-active': ['units', 'documents', 'todos'].includes(activeTab) && !(activeTab === 'documents' && route.query.flow === 'upload') }" @tab-change="tab => switchTab(String(tab))">
+      <el-tabs v-model="activeTab" class="business-tabs" :class="{ 'fixed-list-active': ['units', 'documents', 'todos'].includes(activeTab) && !route.query.flow }" @tab-change="tab => switchTab(String(tab))">
         <el-tab-pane label="知识" name="units" lazy>
-          <UnitsTab v-if="activeTab === 'units'" :key="role" :role="role" :selected-id="selectedUnitId" :share-requested="shareRequested" @share-opened="shareRequested = false" @changed="refreshOverview" @open-todos="switchTab('todos')" />
+          <NewTab v-if="activeTab === 'units' && route.query.flow === 'manual'" :key="`manual-${role}`" />
+          <UnitsTab v-else-if="activeTab === 'units'" :key="role" :role="role" :selected-id="selectedUnitId" :share-requested="shareRequested" @share-opened="shareRequested = false" @changed="refreshOverview" @open-todos="switchTab('todos')" />
         </el-tab-pane>
         <el-tab-pane label="文档库" name="documents" lazy>
           <UploadTab v-if="activeTab === 'documents' && route.query.flow === 'upload'" :key="`upload-${role}`" />
