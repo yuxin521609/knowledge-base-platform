@@ -9,7 +9,7 @@ import { hostIdentity } from "../client/display"
 import { errorText } from "../client/http"
 import { useKnowledgeReview } from "../client/useKnowledgeReview"
 import { confirmAction } from "../confirm"
-import { actionLabels } from "../constants"
+import { actionLabels, qualityLabel } from "../constants"
 import { flowSteps } from "../flow"
 import { knowledgeSource, knowledgeSources, knowledgeStatus, knowledgeStatuses, knowledgeSubtype, scopeFields, storedAt, typeNames } from "../presentation"
 import { getOwnRegion } from "../role"
@@ -45,6 +45,8 @@ const editDraft = ref("")
 const shareId = ref("")
 const shareDialog = ref(false)
 const newDialog = ref(false)
+const detailDialog = ref(false)
+const detailUnit = ref<UnitView>()
 const shareTitle = computed(() => units.value.find(unit => unit.id === shareId.value)?.title || "")
 const shareScope = ref("全网")
 const shareProvinces = ref<string[]>([])
@@ -355,7 +357,7 @@ watch(() => props.selectedId, (id) => {
           <span class="kb-ribbon" :style="ribbonStyle(unit)">{{ unit.client?.status || knowledgeStatus(unit) }}</span>
           <div class="kb-uhead">
             <span class="unit-type" :data-type="unit.type">{{ unit.client?.review ? unit.client.review.candidate.knowledge_type || unit.client.review.candidate.effective_category?.path[0] || unit.client.review.candidate.category_path?.[0] || '类型未提供' : typeNames[unit.type] }}<template v-if="knowledgeSubtype(unit)"> · {{ knowledgeSubtype(unit) }}</template></span>
-            <strong class="kb-utitle">{{ unit.title }}</strong>
+            <strong class="kb-utitle" @click="detailUnit = unit; detailDialog = true">{{ unit.title }}</strong>
             <span class="unit-source" :style="sourceStyle(unit)">{{ unit.client?.source || knowledgeSource(unit) }}</span>
             <span class="unit-library" :data-tone="libraryTone(unit)">{{ libraryName(unit) }}</span>
           </div>
@@ -512,6 +514,49 @@ watch(() => props.selectedId, (id) => {
           <span class="new-entry-icon">◇</span>
         </button>
       </div>
+    </el-dialog>
+    <el-dialog v-model="detailDialog" class="unit-detail-dialog" :title="detailUnit?.title || '知识详情'" width="min(860px, calc(100vw - 32px))" align-center append-to-body>
+      <template v-if="detailUnit">
+        <div class="unit-detail-tags">
+          <span class="unit-type" :data-type="detailUnit.type">{{ typeNames[detailUnit.type] }}<template v-if="knowledgeSubtype(detailUnit)"> · {{ knowledgeSubtype(detailUnit) }}</template></span>
+          <span class="unit-library" :data-tone="libraryTone(detailUnit)">{{ libraryName(detailUnit) }}</span>
+          <span class="unit-quality">{{ qualityLabel(detailUnit.lv) }}</span>
+        </div>
+        <h4 class="unit-detail-hd">
+          知识内容
+        </h4>
+        <div v-if="!detailUnit.locked" class="unit-detail-content">
+          {{ detailUnit.content }}
+        </div>
+        <div v-else class="kb-ulock">
+          他省本地知识：目录可见，内容需授权。
+        </div>
+        <div class="kb-ubody unit-detail-fields">
+          <div class="kb-ufield">
+            <span class="kb-ufk">出处</span><span class="kb-ufv">{{ detailUnit.src }}</span>
+          </div>
+          <div class="kb-ufield">
+            <span class="kb-ufk">适用范围</span><span class="kb-ufv">{{ scopeFields(detailUnit).space }}</span>
+          </div>
+          <div class="kb-ufield">
+            <span class="kb-ufk">分析维度</span><span class="kb-ufv">{{ scopeFields(detailUnit).dimension }}</span>
+          </div>
+          <div class="kb-ufield">
+            <span class="kb-ufk">行业</span><span class="kb-ufv">{{ detailUnit.industry || '—' }}</span>
+          </div>
+          <div class="kb-ufield">
+            <span class="kb-ufk">贡献人</span><span class="kb-ufv">{{ detailUnit.by }}</span>
+          </div>
+          <div class="kb-ufield">
+            <span class="kb-ufk">入库时间</span><span class="kb-ufv">{{ storedAt(detailUnit) }}</span>
+          </div>
+        </div>
+      </template>
+      <template #footer>
+        <el-button @click="detailDialog = false">
+          关闭
+        </el-button>
+      </template>
     </el-dialog>
   </div>
 </template>
@@ -821,6 +866,10 @@ watch(() => props.selectedId, (id) => {
   color: var(--kb);
   font-size: 15px;
   font-weight: 700;
+  cursor: pointer;
+}
+.kb-utitle:hover {
+  text-decoration: underline;
 }
 .kb-umain {
   grid-column: 1;
@@ -986,6 +1035,48 @@ watch(() => props.selectedId, (id) => {
 .unit-library[data-tone="mine"] {
   background: #e6f4f1;
   color: #0f5c44;
+}
+:global(.unit-detail-dialog .kb-dialog__header) {
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #e3e7ed;
+}
+:global(.unit-detail-dialog .kb-dialog__title) {
+  font-weight: 700;
+}
+.unit-quality {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #fff1e6;
+  color: #9a3412;
+  font-size: 12px;
+  font-weight: 700;
+}
+.unit-detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.unit-detail-hd {
+  margin: 0 0 8px;
+  color: #172b4d;
+  font-size: 14px;
+}
+.unit-detail-content {
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  background: #f7f9fc;
+  color: #17212e;
+  font-size: 13px;
+  line-height: 1.8;
+  white-space: pre-line;
+}
+.unit-detail-fields {
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 /* 流转步骤色值，与原型一致 */
