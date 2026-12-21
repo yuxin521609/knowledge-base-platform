@@ -217,7 +217,7 @@ watch(() => props.initialSource, (source) => {
   <div class="documents-layout" v-loading="loading">
     <div class="module-heading">
       <div><h2>文档库</h2></div><div class="heading-actions">
-        <el-button :disabled="clientMode || role === 'ex'" :loading="syncing" @click="syncPublished">
+        <el-button :disabled="role === 'ex'" :loading="syncing" @click="syncPublished">
           同步成果
         </el-button><el-button type="primary" :disabled="role === 'ex'" @click="router.push({ path: '/knowledge-base', query: { tab: 'documents', flow: 'upload', from: 'new' } })">
           ＋ 上传文档
