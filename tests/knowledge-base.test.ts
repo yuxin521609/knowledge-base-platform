@@ -154,14 +154,12 @@ it("待办按钮按原型完成省级加急认证、专家反馈和总部试用"
   expect(cityTask.find(".todo-title").text()).toContain("泉州市：")
   expect(cityTask.find(".todo-status").text()).toBe("待省审核")
   expect(province.findAll(".todo-status").some(status => status.text() === "待认可")).toBe(true)
-  expect(cityTask.find(".todo-meta").text()).toContain("出处")
+  expect(cityTask.find(".td-meta-tags").text()).toContain("出处")
   expect(cityTask.text()).toContain("贡献")
-  expect(cityTask.findAll(".todo-actions button").map(button => button.text())).toEqual(["退回地市", "通过并提请专家认证", "通过，入省级库"])
-  expect(cityTask.text()).toContain("通过，入省级库")
-  const tagTask = province.findAll(".todo-card").find(row => row.text().includes("鞋服出口"))!
-  expect(tagTask.find(".todo-kind").classes()).toContain("todo-kind--orange")
-  expect(tagTask.findAll(".todo-actions button").map(button => button.text())).toEqual(["合并到已有标签", "确认为本省标签"])
-  await cityTask.findAll("button").find(button => button.text() === "通过并提请专家认证")!.trigger("click")
+  expect(cityTask.findAll(".todo-actions button").map(button => button.text())).toEqual(["退回地市", "提交专家认证", "通过入库"])
+  expect(cityTask.text()).toContain("通过入库")
+  expect(province.findAll(".todo-card").some(row => row.text().includes("鞋服出口"))).toBe(false)
+  await cityTask.findAll("button").find(button => button.text() === "提交专家认证")!.trigger("click")
   await flushPromises()
   ;(document.querySelector(".expert-choices button") as HTMLButtonElement).click()
   await nextTick()
@@ -793,8 +791,7 @@ it("提请专家认证等待确认，取消或关闭时不调用接口", async (
   wrapper.unmount()
 }, 15000)
 
-it("确认为本省标签在取消时保留待办，确认后才提交", async () => {
-  const api = await import("../src/pages/knowledge-base/api")
+it("标签类待办不展示在待办列表", async () => {
   const mock = await import("../src/pages/knowledge-base/mock")
   const { default: TodosTab } = await import("../src/pages/knowledge-base/components/TodosTab.vue")
   const name = "二次确认标签样例"
@@ -803,17 +800,7 @@ it("确认为本省标签在取消时保留待办，确认后才提交", async (
   await flushPromises()
   wrapper.findComponent({ name: "ElPagination" }).vm.$emit("size-change", 50)
   await flushPromises()
-  const send = vi.spyOn(api, "resolveTag")
-  const row = wrapper.findAll(".todo-card").find(item => item.text().includes(name))!
-  const button = row.findAll("button").find(item => item.text() === "确认为本省标签")!
-  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce("cancel")
-  await button.trigger("click")
-  await flushPromises()
-  expect(send).not.toHaveBeenCalled()
-  expect(wrapper.text()).toContain(name)
-  await button.trigger("click")
-  await flushPromises()
-  expect(send).toHaveBeenCalledExactlyOnceWith({ role: "fj", name, action: "confirm" })
+  expect(wrapper.findAll(".todo-card").some(item => item.text().includes(name))).toBe(false)
   wrapper.unmount()
 }, 15000)
 

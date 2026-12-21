@@ -1,6 +1,6 @@
 import type { Candidate, DocumentFilters, DocumentView, Factor, KnowledgeDocument, KnowledgeType, KnowledgeUnit, LibrarySummary, OperationsData, PermissionData, PermissionUser, QaAnswer, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitAction, UnitFilters, UnitView, UploadDocumentInput } from "../types"
 import { flowStatus } from "../flow"
-import { knowledgeSource, knowledgeStatus } from "../presentation"
+import { knowledgeSource, knowledgeStatus, scopeFields, storedAt } from "../presentation"
 import rules from "./rules.json"
 import seed from "./seed.json"
 
@@ -757,6 +757,22 @@ function makeTodos(role: RoleCode): TodoItem[] {
   const unitTasks: TodoItem[] = db().units.filter(unit => visible(unit, role)).flatMap((unit) => {
     const pendingExpertReview = awaitingProvinceExpertReview(unit)
     const actions = actionsFor(unit, role).filter(action => !["cite", "request-share", "request-access", "verify", "request-expert"].includes(action))
+    const scope = scopeFields(unit)
+    const tags = unit.stage === "s"
+      ? [
+          { k: "来源", v: knowledgeSource(unit) },
+          { k: "申请范围", v: unit.shareScope || "同类省份" },
+          { k: "质量", v: knowledgeStatus(unit) },
+          { k: "被引用", v: `${unit.cites ?? 0} 次` }
+        ]
+      : [
+          { k: "出处", v: unit.src },
+          { k: "适用范围", v: scope.space },
+          { k: "分析维度", v: scope.dimension },
+          { k: "行业", v: unit.industry || "—" },
+          { k: "贡献人", v: unit.by },
+          { k: "入库时间", v: storedAt(unit) }
+        ]
     return actions.length
       ? [{
           id: `unit-${unit.id}`,
@@ -768,7 +784,8 @@ function makeTodos(role: RoleCode): TodoItem[] {
           owner: unit.by,
           content: unit.content,
           note: unit.stage === "s" ? `申请范围：${unit.shareScope || "同类省份"} · 质量：${unit.lv} · 被引用 ${unit.cites} 次` : pendingExpertReview ? `专家意见：${unit.log.at(-1)?.[3] || "—"}` : unit.returnReason ? `退回意见：${unit.returnReason}` : role === "ex" && unit.log.at(-1)?.[2] === "退回专家修改" ? `省级退回意见：${unit.log.at(-1)?.[3]}` : `出处：${unit.src} · 贡献：${unit.by}`,
-          checks: unit.stage === "s" ? ["去重：通用库无相同知识", "口径：与总部规范一致", `后验：${unit.hit}`, `适用范围：${unit.shareScope || "同类省份"}，需标注`] : actions.includes("approve-province") ? ["与本省去重：无重复", "口径：符合省级规范", `适用范围：${unit.scope || "同类省份"}`] : undefined
+          checks: unit.stage === "s" ? ["去重：通用库无相同知识", "口径：与总部规范一致", `后验：${unit.hit}`, `适用范围：${unit.shareScope || "同类省份"}，需标注`] : actions.includes("approve-province") ? ["与本省去重：无重复", "口径：符合省级规范", `适用范围：${unit.scope || "同类省份"}`] : undefined,
+          tags
         }]
       : []
   })

@@ -209,6 +209,11 @@ export interface QaActionInput {
   recipients?: { name: string, role: RoleCode }[]
 }
 
+export interface TodoTag {
+  k: string
+  v: string
+}
+
 export interface TodoItem {
   id: string
   title: string
@@ -221,6 +226,7 @@ export interface TodoItem {
   content?: string
   note?: string
   checks?: string[]
+  tags?: TodoTag[]
 }
 
 export interface OperationsData {

@@ -235,12 +235,43 @@ export function runQaAction(input: QaActionInput) {
   return call<{ evaluationCount: number }>({ url: "knowledge/qa/actions", method: "post", data }, () => mock.runQaActionApi(input))
 }
 
+/** 接口对接时从待办行数据构造灰色标签；mock 已带 tags 则原样保留。后端待办接口当前未返回这些字段，补齐后即可自动展示。 */
+function withTodoTags(response: ApiResponseData<Page<TodoItem>>): ApiResponseData<Page<TodoItem>> {
+  if (!Array.isArray(response?.data?.items)) return response
+  const items = response.data.items.map((item) => {
+    if (item.tags?.length) return item
+    const raw = item as TodoItem & Record<string, unknown>
+    const pick = (key: string) => {
+      const value = raw[key]
+      return typeof value === "string" || typeof value === "number" ? String(value) : ""
+    }
+    const isSharing = item.category === "sharing" || item.category === "共享申请"
+    const tags = isSharing
+      ? [
+          { k: "来源", v: pick("origin_label") || pick("source") || pick("library_label") },
+          { k: "申请范围", v: pick("share_scope") || pick("scope") },
+          { k: "质量", v: pick("recognition_level_label") || pick("quality") },
+          { k: "被引用", v: pick("citation_count") ? `${pick("citation_count")} 次` : "" }
+        ]
+      : [
+          { k: "出处", v: pick("source_name") || pick("source") },
+          { k: "适用范围", v: pick("scope") },
+          { k: "分析维度", v: pick("dimension") },
+          { k: "行业", v: pick("industry") },
+          { k: "贡献人", v: pick("author") },
+          { k: "入库时间", v: pick("published_at") }
+        ]
+    return { ...item, tags: tags.filter(tag => tag.v) }
+  })
+  return { ...response, data: { ...response.data, items } }
+}
+
 export function getTodos(role: RoleCode, page = 1, pageSize = 10) {
-  if (clientMode) return mock.getTodosApi(role).then(response => ({ ...response, data: localPage(response.data, page, pageSize).data }))
+  if (clientMode) return mock.getTodosApi(role).then(response => withTodoTags({ ...response, data: localPage(response.data, page, pageSize).data }))
   return call<Page<TodoItem>>(
     { url: "knowledge/todos/list-page", method: "post", data: { page, pageSize } },
     async () => localPage((await mock.getTodosApi(role)).data, page, pageSize)
-  )
+  ).then(withTodoTags)
 }
 
 export function handleExpertMention(input: { role: RoleCode, reply?: string, transfer?: string[] }) {
