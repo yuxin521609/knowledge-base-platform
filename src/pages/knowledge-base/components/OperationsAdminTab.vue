@@ -11,6 +11,7 @@ const loading = ref(false)
 const expertDialog = ref<"add" | "edit" | "import">()
 const editingExpert = ref<Pick<Expert, "name" | "organization" | "role">>()
 const expertForm = reactive<Expert>({ id: "", name: "", org: "", organization: "", role: "expert", until: "", status: "" })
+const expertNote = ref("")
 const importFile = ref<File>()
 async function loadExperts() {
   loading.value = true
@@ -34,11 +35,12 @@ function openExpertDialog(mode: "add" | "edit", expert?: Pick<Expert, "name" | "
   expertForm.organization = expert?.organization || organizations.value[0] || ""
   expertForm.org = expertForm.organization
   expertForm.role = expert?.role || roles.value[0] || "expert"
+  expertNote.value = ""
 }
 
 async function saveExpert() {
   if (!expertForm.name.trim()) return ElMessage.warning("请输入专家姓名")
-  await saveOperationExperts([{ ...expertForm, name: expertForm.name.trim(), org: expertForm.organization }])
+  await saveOperationExperts([{ id: expertForm.id || undefined, version: expertForm.version, name: expertForm.name.trim(), org: expertForm.organization, role: expertForm.role, ...(editingExpert.value ? { change_reason: expertNote.value.trim() } : { remark: expertNote.value.trim() }) }])
   await loadExperts()
   expertDialog.value = undefined
   ElMessage.success(editingExpert.value ? "已保存专家信息" : "已新增专家")
@@ -52,7 +54,7 @@ async function importExperts() {
   await loadExperts()
   expertDialog.value = undefined
   importFile.value = undefined
-  ElMessage.success("已导入 Mock 专家数据")
+  ElMessage.success("已导入专家数据")
 }
 
 async function downloadTemplate() {
@@ -145,7 +147,7 @@ async function removeExpert(name: string) {
           </el-select>
         </el-form-item>
         <el-form-item :label="expertDialog === 'edit' ? '变更原因' : '备注'">
-          <el-input type="textarea" />
+          <el-input v-model="expertNote" type="textarea" />
         </el-form-item>
       </el-form>
       <template #footer>

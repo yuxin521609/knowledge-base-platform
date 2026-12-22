@@ -14,7 +14,7 @@ export const knowledgeTypes = ["事实结论", "分析方法", "流程知识", "
 export const qualityLabels = ["草稿", "本单位认可", "专家认证", "后验验证"] as const
 
 export const unitFilterOptions: UnitFilterOptions = {
-  unitType: [{ code: "all", label: "全部", storedValue: "all" }, ...knowledgeTypes.map((label, index) => ({ code: ["fact", "mechanism", "method", "qa", "case", "process"][index], label, storedValue: label }))],
+  unitType: [{ code: "all", label: "全部", storedValue: "all" }, ...knowledgeTypes.map((label, index) => ({ code: ["fact", "method", "process", "mechanism", "case", "qa"][index], label, storedValue: label }))],
   libraryScope: [{ code: "all", label: "全部", storedValue: "all" }, { code: "pub", label: "通用库", storedValue: "pub" }, { code: "mine", label: "本省库", storedValue: "mine" }, { code: "other", label: "他省库", storedValue: "other" }],
   qualityLevel: [{ code: "all", label: "全部", storedValue: "all" }, ...qualityLabels.map((label, index) => ({ code: String(index), label, storedValue: String(index) }))],
   unitSource: [{ code: "all", label: "全部", storedValue: "all" }, { code: "extracted", label: "文档抽取", storedValue: "文档抽取" }, { code: "manual", label: "人工录入", storedValue: "人工录入" }, { code: "workflow", label: "流程沉淀", storedValue: "流程沉淀" }],

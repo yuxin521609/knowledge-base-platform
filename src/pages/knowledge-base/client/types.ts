@@ -336,6 +336,7 @@ export interface ManualEntry {
   scene?: string
   category_branch?: string
   attachment_id?: string
+  manual_meta?: { scope?: string, dimension?: string, entry_date?: string, industry?: string }
 }
 export interface Revision {
   candidate: string

@@ -47,7 +47,7 @@ function goBack() {
 const confirmedCount = computed(() => doc.value?.candidates.filter(item => item.status === "confirmed").length || 0)
 const pendingCount = computed(() => doc.value?.candidates.filter(item => item.status === "pending").length || 0)
 
-if (typeof route.query.documentId === "string") {
+if (!clientMode && typeof route.query.documentId === "string") {
   getDocument(route.query.documentId, role).then(({ data }) => {
     doc.value = data
     fileName.value = data.name

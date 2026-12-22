@@ -1,5 +1,5 @@
 import type { Answer, Category, Context, Correction, Decision, DocumentRecord, Feedback, Health, Library, ManualEntry, QaPair, Revision, SearchFilters, Sharing, Taxonomy } from "./types"
-import { json, send } from "./http"
+import { downloadBlob, json, send } from "./http"
 
 function resource(id: string, length = 64) {
   if (!new RegExp(`^[0-9a-f]{${length}}$`).test(id))
@@ -26,9 +26,174 @@ export function updateTaxonomy(body: {
 }
 export function getDocuments() {
   return send<{
-    items: DocumentRecord[]
-  }>("/documents")
+    items: DocumentPageItem[]
+  }>("/pages/documents").then(response => ({
+    items: response.items.map(item => ({
+      id: item.id,
+      filename: item.filename,
+      state: item.state,
+      kind: item.kind || "",
+      scene: item.scene,
+      size: item.size,
+      count: item.count || 0,
+      created: item.created,
+      updated: item.updated,
+      workflow: { role: "", library: item.library_label || "", author: item.author || "" },
+      review_counts: { pending: item.review_counts?.pending || 0, approved: item.review_counts?.approved || 0, rejected: item.review_counts?.rejected || 0, published: item.review_counts?.published || 0 }
+    } as DocumentRecord))
+  }))
 }
+
+export interface KnowledgePageItem {
+  id: string
+  knowledge_id?: string | null
+  document_id?: string
+  candidate_id?: string
+  title?: string
+  content?: string
+  category_label?: string
+  knowledge_type?: string
+  origin_label?: string
+  library_label?: string
+  source_name?: string
+  scope?: string
+  dimension?: string
+  industry?: string
+  author?: string
+  published_at?: string
+  citation_count?: number
+  review_level?: string
+  review_level_label?: string
+  recognition_level?: string
+  recognition_level_label?: string
+  available_actions?: string[]
+  flow?: { stage?: string, action?: string, reviewer?: string, at?: string, note?: string }[]
+  flow_nodes?: unknown[]
+  candidate?: unknown
+  sharing?: unknown[]
+}
+
+export interface KnowledgePageResponse {
+  items: KnowledgePageItem[]
+  page: number
+  page_size: number
+  total: number
+  has_more: boolean
+  statistics?: Record<string, unknown>
+  me?: Record<string, unknown>
+  menus?: string[]
+  pending_count?: number
+  filters?: Record<string, unknown>
+  can_create?: boolean
+  create_entries?: unknown[]
+  share_provinces?: string[]
+  experts?: unknown[]
+}
+
+export const getKnowledgePage = (params: Record<string, unknown>) => send<KnowledgePageResponse>("/pages/units", { params })
+
+export interface DocumentPageItem {
+  id: string
+  filename: string
+  state: string
+  kind?: string
+  scene?: string
+  size?: number
+  author?: string
+  created?: string
+  updated?: string
+  count?: number
+  review_counts?: { pending?: number, approved?: number, rejected?: number, published?: number }
+  state_label?: string
+  source_label?: string
+  library_label?: string
+  available_actions?: string[]
+}
+
+export interface DocumentPageResponse {
+  items: DocumentPageItem[]
+  page: number
+  page_size: number
+  total: number
+  has_more: boolean
+  statistics?: { synced_documents?: number, extracted_units?: number, monthly_citations?: number, by_type?: { type: string, count: number }[] }
+  me?: Record<string, unknown>
+  menus?: string[]
+  pending_count?: number
+  filters?: Record<string, unknown>
+  can_upload?: boolean
+  can_sync?: boolean
+  schedule?: Record<string, unknown>
+  achievement_config?: Record<string, unknown>
+}
+
+export const getDocumentPage = (params: Record<string, unknown>) => send<DocumentPageResponse>("/pages/documents", { params })
+
+export interface TodoPageItem {
+  id?: string
+  category: string
+  source_id: string
+  candidate_id?: string
+  version?: string | number
+  title: string
+  content?: string
+  note?: string
+  task_label?: string
+  available_actions?: string[]
+  check_results?: unknown[]
+  experts?: unknown[]
+  updated?: string
+  [key: string]: unknown
+}
+
+export interface TodoPageResponse {
+  items: TodoPageItem[]
+  page: number
+  page_size: number
+  total: number
+  has_more: boolean
+  statistics?: Record<string, unknown>
+  me?: Record<string, unknown>
+  menus?: string[]
+  pending_count?: number
+  filters?: Record<string, unknown>
+}
+
+export const getTodoPage = (params: Record<string, unknown>) => send<TodoPageResponse>("/pages/todos", { params })
+
+export function getOperationsPage() {
+  return send<{
+    total: number
+    items: Record<string, unknown>[]
+    organizations?: string[]
+    roles?: string[]
+    default_role?: string
+    available_actions?: string[]
+    me?: Record<string, unknown>
+    menus?: string[]
+    pending_count?: number
+  }>("/pages/operations")
+}
+
+export function saveOperations(items: Array<{ id?: string, version?: string, name?: string, org?: string, role?: string, remark?: string, change_reason?: string, enabled?: boolean }>) {
+  return json<{
+    ids: string[]
+    success_count: number
+    failure_count: number
+  }> ("/operations/save", { items })
+}
+
+export function previewOperations(file: File) {
+  return send<{
+    total: number
+    valid_count: number
+    failure_count: number
+    items: Record<string, unknown>[]
+    errors: unknown[]
+  }>("/operations/preview", { method: "POST", data: file, headers: { "Content-Type": "application/octet-stream" } })
+}
+
+export const downloadOperationsTemplate = () => downloadBlob("/operations/template")
 export function upload(file: File, kind: string, scene?: string) {
   if (!/\.(docx|pdf|xlsx)$/i.test(file.name) || file.size < 1 || file.size > 15728640)
     throw new Error("请选择 1 字节至 15 MiB 的 DOCX、带文本层 PDF 或 XLSX 文件")
@@ -46,13 +211,14 @@ export function previewDocument(id: string) {
   }>(`${docPath(id)}/preview`)
 }
 export const originalPath = (id: string) => `${docPath(id)}/original`
-export const manualEntry = (body: ManualEntry) => json<DocumentRecord>("/manual-form", body)
+export const manualEntry = (body: Omit<ManualEntry, "subject" | "relation" | "object"> & Partial<Pick<ManualEntry, "subject" | "relation" | "object">>) => json<DocumentRecord>("/manual-form", body)
 export function reviewCandidate(id: string, body: {
   candidate: string
   version: string
   decision: string
   category_id?: string | null
   note?: string
+  expert_assignees?: string[]
 }) {
   return json<Decision>(`${docPath(id)}/review`, body)
 }
@@ -66,6 +232,8 @@ export function reviewCorrection(id: string, body: {
   return json<Correction>(`${docPath(id)}/correction-review`, body)
 }
 export const publishDocument = (id: string) => json<DocumentRecord>(`${docPath(id)}/publish`, {})
+export const runAchievements = () => json<{ library: string, minutes?: number, status: string, items: { source_id: string, document_id: string }[] }>("/achievements/run", {})
+export const getExperts = (params?: { keyword?: string, page?: number, page_size?: number }) => send<{ items: { id: string, name: string, org: string, region?: string, specialty?: string, certification_count_365d?: number, hit_rate?: number | null }[], total: number, page: number, page_size: number, has_more: boolean }>("/experts", { params })
 export function ask(body: {
   question: string
   interaction?: "automatic" | "guided" | "generate"

@@ -1,5 +1,6 @@
 import type { AxiosRequestConfig, AxiosResponse } from "axios"
 import axios from "axios"
+import { getHostSession } from "@/auth/session"
 
 export const apiPrefix = "/api/v1/knowledge"
 const baseURL = (import.meta.env.VITE_CLIENT_KNOWLEDGE_BASE || apiPrefix).replace(/\/$/, "")
@@ -7,9 +8,21 @@ const debugToken = import.meta.env.DEV ? import.meta.env.VITE_CLIENT_DEBUG_TOKEN
 const workflowToken = import.meta.env.DEV ? import.meta.env.VITE_CLIENT_DEBUG_WORKFLOW_TOKEN?.trim().replace(/^Bearer\s+/i, "") : undefined
 const client = axios.create({ baseURL, timeout: 30000, withCredentials: true })
 client.interceptors.request.use((config) => {
-  const workflow = /^\/(?:library|categories|taxonomy|documents|manual-form|sharing)(?:[/?]|$)/.test(config.url || "")
+  const workflow = /^\/(?:library|categories|taxonomy|pages(?:\/|$)|documents|manual-form|sharing|cards|duplicates|collaboration|feedback|qa-pairs|experts|achievements|operations)(?:[/?]|$)/.test(config.url || "")
   const token = workflow ? workflowToken || debugToken : debugToken
   if (token) config.headers.set("Authorization", `Bearer ${token}`)
+  const session = getHostSession()
+  const encodeHeader = (value: unknown) => typeof value === "string" && value ? encodeURIComponent(value) : undefined
+  const role = session?.role === "fj" || session?.role === "md" ? "province" : session?.role === "qz" || session?.role === "cf" ? "city" : session?.role
+  if (role) config.headers.set("X-Knowledge-Role", role)
+  const actor = encodeHeader(session?.userName ?? session?.username)
+  const identity = encodeHeader(session?.userId ?? session?.id)
+  const province = encodeHeader(session?.provinceName)
+  const city = encodeHeader(session?.cityName)
+  if (actor) config.headers.set("X-Knowledge-Actor", actor)
+  if (identity) config.headers.set("X-Knowledge-Identity", identity)
+  if (province) config.headers.set("X-Knowledge-Province", province)
+  if (city) config.headers.set("X-Knowledge-City", city)
   return config
 })
 export class ClientApiError extends Error {

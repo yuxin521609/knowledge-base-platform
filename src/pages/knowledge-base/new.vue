@@ -2,7 +2,7 @@
 import type { Category, ManualEntry } from "./client/types"
 import type { UnitFilterOptions, UnitTypeCode } from "./types"
 import { useRoute, useRouter } from "vue-router"
-import { clientMode, createKnowledgeUnit, getTaxonomy, getUnitFilterOptions } from "./api"
+import { clientMode, createKnowledgeUnit, getUnitFilterOptions } from "./api"
 import { getCategories } from "./client/api"
 import { errorText } from "./client/http"
 import { confirmAction } from "./confirm"
@@ -20,7 +20,6 @@ const type = ref<UnitTypeCode | "">(clientMode ? "" : unitFilterOptions.unitType
 const categoryCode = ref("")
 const typeOptions = ref<UnitFilterOptions["unitType"]>([])
 const values = ref<string[]>([])
-const taxonomy = ref<Record<string, string[]>>({})
 const saving = ref(false)
 const attachment = ref<File>()
 const clientFields = reactive({ title: "", subject: "", relation: "", object: "", content: "", time_text: "", source: "", scene: "", category_branch: "", scope: "全网" })
@@ -34,6 +33,9 @@ const manualIndustryOptions = ["全社会用电", "第一产业", "第二产业"
 const clientTypes: Record<string, ManualEntry["type"]> = { fact: "事实知识", method: "方法知识", process: "流程知识", mechanism: "推理知识", case: "案例与经验", qa: "问答对" }
 getCategories().then((data) => {
   categories.value = data.nodes
+  if (clientMode) {
+    typeOptions.value = Object.entries(clientTypes).map(([code, label]) => ({ code, label, storedValue: label }))
+  }
   const requested = manualCategories.value.find(option => option.code === route.query.type || option.path[0] === route.query.type) || manualCategories.value[0]
   categoryCode.value = requested?.code || ""
   type.value = Object.entries(clientTypes).find(([, label]) => label === requested?.path[0])?.[0] as UnitTypeCode || ""
@@ -101,9 +103,6 @@ const flowNote = role === "qz" || role === "cf"
   ? `保存后：地市确认 → 提交${getOwnRegion()?.provinceName || (role === "qz" ? "福建" : "蒙东")}省审核`
   : role === "hq" ? "保存后进入通用库" : `保存后入${getOwnRegion()?.provinceName || (role === "fj" ? "福建" : "蒙东")}省级库（本单位认可）`
 
-getTaxonomy().then(({ data }) => {
-  taxonomy.value = data
-}).catch(error => ElMessage.error(errorText(error)))
 if (!clientMode) {
   getUnitFilterOptions().then(({ data }) => {
     typeOptions.value = data.unitType.filter(option => option.code !== "all")

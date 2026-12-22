@@ -1,7 +1,8 @@
 import type { AxiosRequestConfig } from "axios"
-import type { CreateUnitInput, DocumentFilters, DocumentStatistics, DocumentView, Factor, KnowledgeDocument, KnowledgeType, LibrarySummary, OperationsData, Page, PermissionData, PermissionUser, QaActionInput, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitActionInput, UnitFilterOptions, UnitFilters, UnitPage, UnitTypeCode, UnitView, UploadDocumentInput } from "./types"
+import type { CreateUnitInput, DocumentFilters, DocumentStatistics, DocumentView, Factor, KnowledgeDocument, KnowledgeType, LibrarySummary, OperationsData, Page, PermissionData, PermissionUser, QaActionInput, QaResult, RoleCode, SampleFile, TaxonomyActionInput, TodoItem, UnitAction, UnitActionInput, UnitFilterOptions, UnitFilters, UnitPage, UnitStage, UnitTypeCode, UnitView, UploadDocumentInput } from "./types"
 import { request } from "@/http/axios"
 import * as clientAdapter from "./client/adapter"
+import * as backendApi from "./client/api"
 import { originalPath } from "./client/api"
 import { downloadBlob } from "./client/http"
 import { unitFilterOptions } from "./constants"
@@ -10,8 +11,8 @@ import * as mock from "./mock"
 export const clientMode = clientAdapter.clientMode
 
 /** 独立开发模式走本地后端；演示与子应用模式仍可使用本地 Mock。 */
-const useMock = false
-export const mockDocuments = false
+const useMock = import.meta.env.VITE_KB_MOCK !== "false"
+export const mockDocuments = useMock
 
 /** Mock 与后端使用相同的业务响应结构。 */
 function call<T>(config: AxiosRequestConfig, _local: () => Promise<ApiResponseData<T>>) {
@@ -22,6 +23,89 @@ function call<T>(config: AxiosRequestConfig, _local: () => Promise<ApiResponseDa
 function localPage<T>(items: T[], page = 1, pageSize = 10): ApiResponseData<Page<T>> {
   const offset = (page - 1) * pageSize
   return { code: 0, data: { items: items.slice(offset, offset + pageSize), total: items.length, page, pageSize, hasMore: offset + pageSize < items.length }, message: "操作成功" }
+}
+
+const typeByCode: Record<string, KnowledgeType> = { fact: "事实结论", mechanism: "因素机理", method: "分析方法", process: "流程知识", case: "研判案例", qa: "问答对" }
+const typeByLabel: Record<string, KnowledgeType> = { 事实知识: "事实结论", 事实结论: "事实结论", 推理知识: "因素机理", 因素机理: "因素机理", 方法知识: "分析方法", 分析方法: "分析方法", 流程知识: "流程知识", 案例与经验: "研判案例", 研判案例: "研判案例", 常见问答: "问答对", 问答对: "问答对" }
+const statusStage: Record<string, UnitStage> = { draft: "c0", city_recognized: "c1", province_recognized: "p", expert_certified: "p", published: "g", duplicate_review: "s" }
+const actionMap: Record<string, UnitAction> = { sharing: "request-share" }
+const sourceCodes: Record<string, string> = { 直接录入: "manual", 本地上传: "local_upload", 经验成果同步: "experience_sync", 知识沉淀: "derived" }
+const documentStatusCodes: Record<string, string> = { "待抽取": "uploaded", "正在抽取": "extracting", "部分完成，待续跑": "partial", "抽取失败": "failed", "待逐条校核": "review", "发布中": "publishing", "已抽取": "published" }
+
+function unitFromBackend(item: backendApi.KnowledgePageItem): UnitView {
+  const type = typeByCode[item.knowledge_type || ""] || typeByLabel[item.category_label?.split(" /")[0] || ""] || "事实结论"
+  const actions = (item.available_actions || []).map(action => actionMap[action]).filter(Boolean) as UnitAction[]
+  const log = (item.flow || []).map(entry => [entry.at || "", entry.reviewer || "", entry.action || "", entry.note || ""] as [string, string, string, string])
+  return {
+    id: item.id,
+    type,
+    title: item.title || "未提供标题",
+    content: item.content || "",
+    src: item.source_name || "—",
+    scope: item.scope || "—",
+    until: item.published_at || "—",
+    by: item.author || "—",
+    lib: item.library_label || "—",
+    subtype: item.category_label || "—",
+    analysisDimension: item.dimension || "—",
+    industry: item.industry,
+    lv: item.recognition_level === "expert" ? 2 : item.recognition_level === "province" ? 1 : 0,
+    stage: statusStage[item.review_level || ""] || "p",
+    cites: item.citation_count || 0,
+    hit: "—",
+    log,
+    actions,
+    locked: false,
+    accessStatus: "none",
+    canAmend: false,
+    flowStatus: item.review_level_label || item.recognition_level_label || "未提供",
+    client: { status: item.review_level_label || "未提供" }
+  }
+}
+
+function documentFromBackend(item: backendApi.DocumentPageItem): DocumentView {
+  const status: KnowledgeDocument["status"] = item.state === "uploaded" ? "待抽取" : item.state === "published" ? "已抽取" : "待逐条校核"
+  const actions = item.available_actions || []
+  return {
+    id: item.id,
+    name: item.filename,
+    type: item.kind || "未提供",
+    lib: item.library_label || "未提供",
+    scene: item.scene || "—",
+    by: item.author || "—",
+    uploadedAt: item.created,
+    extractedCount: item.review_counts?.published ?? item.count ?? null,
+    status,
+    size: item.size === undefined ? "—" : `${(item.size / 1048576).toFixed(2)} MB`,
+    source: item.source_label || "未提供",
+    tags: [],
+    candidates: [],
+    locked: false,
+    canExtract: actions.includes("extract") || actions.includes("rerun_extract") || item.state === "uploaded",
+    hasFile: true,
+    accessStatus: "none",
+    client: item as unknown as import("./client/types").DocumentRecord
+  }
+}
+
+function filterOptionsFromBackend(filters: Record<string, unknown> | undefined): UnitFilterOptions {
+  const list = (value: unknown) => Array.isArray(value)
+    ? value.map((item) => {
+        if (typeof item === "string") return { code: item, label: item, storedValue: item }
+        const raw = item as Record<string, unknown>
+        const code = String(raw.code ?? raw.value ?? raw.id ?? "")
+        const label = String(raw.label ?? raw.name ?? code)
+        return { code, label, storedValue: String(raw.value ?? raw.code ?? code) }
+      }).filter(item => item.code)
+    : []
+  const raw = filters || {}
+  return {
+    unitType: [{ code: "all", label: "全部", storedValue: "all" }, ...list(raw.knowledge_types || raw.types || raw.unit_types)],
+    libraryScope: [{ code: "all", label: "全部", storedValue: "all" }, ...list(raw.libraries || raw.scopes)],
+    qualityLevel: [{ code: "all", label: "全部", storedValue: "all" }, ...list(raw.review_levels || raw.quality_levels || raw.statuses)],
+    unitSource: [{ code: "all", label: "全部", storedValue: "all" }, ...list(raw.origins || raw.sources)],
+    unitStage: list(raw.stages)
+  }
 }
 
 // 概览、分类和文档模板数据。
@@ -71,6 +155,7 @@ export function getDocumentTypeTemplates() {
 }
 
 export function manageTaxonomy(input: TaxonomyActionInput) {
+  if (clientMode) return Promise.reject(new Error("最新接口文档未提供分类维护操作接口"))
   return call<Record<string, string[]>>(
     { url: "knowledge/taxonomy/actions", method: "post", data: input },
     () => mock.manageTaxonomyApi(input)
@@ -81,13 +166,12 @@ export function manageTaxonomy(input: TaxonomyActionInput) {
 let filterOptionsRequest: Promise<ApiResponseData<UnitFilterOptions>> | undefined
 export function getUnitFilterOptions() {
   if (!filterOptionsRequest) {
-    filterOptionsRequest = call<UnitFilterOptions>(
-      { url: "knowledge/units/filter-options", method: "get" },
-      async () => ({ code: 0, data: unitFilterOptions, message: "操作成功" })
+    filterOptionsRequest = (clientMode
+      ? backendApi.getKnowledgePage({ page: 1, page_size: 1, review_level: "all" }).then(response => ({ code: 0, data: filterOptionsFromBackend(response.filters), message: "操作成功" }))
+      : useMock
+        ? Promise.resolve({ code: 0, data: unitFilterOptions, message: "操作成功" })
+        : Promise.reject(new Error("当前后端未提供知识筛选字典"))
     ).then((response) => {
-      const options = response.data
-      if (!options?.unitType?.length || !options.libraryScope?.length || !options.qualityLevel?.length || !options.unitSource?.length || !options.unitStage?.length)
-        throw new Error("知识枚举未配置完整")
       return response
     }).catch((error) => {
       filterOptionsRequest = undefined
@@ -98,6 +182,30 @@ export function getUnitFilterOptions() {
 }
 
 export async function getKnowledgeUnits(filters: UnitFilters): Promise<ApiResponseData<UnitPage>> {
+  if (clientMode) {
+    const source = filters.knowledgeSource && filters.knowledgeSource !== "all" ? sourceCodes[filters.knowledgeSource] || filters.knowledgeSource : undefined
+    const response = await backendApi.getKnowledgePage({
+      page: filters.page || 1,
+      page_size: filters.pageSize || 10,
+      keyword: filters.keyword,
+      scope: filters.lib === "pub" ? "common" : filters.lib === "mine" ? "local" : undefined,
+      origin: source,
+      review_level: filters.knowledgeStatus && filters.knowledgeStatus !== "all" ? filters.knowledgeStatus : "all",
+      knowledge_type: filters.type && filters.type !== "all" ? filters.type : undefined
+    })
+    return {
+      code: 0,
+      data: {
+        items: response.items.map(unitFromBackend),
+        total: response.total,
+        counts: {},
+        page: response.page,
+        pageSize: response.page_size,
+        hasMore: response.has_more
+      },
+      message: "操作成功"
+    }
+  }
   if (!useMock) {
     return request<ApiResponseData<UnitPage>>({ url: "pages/units", method: "get", params: {
       page: filters.page || 1,
@@ -129,15 +237,17 @@ export async function getKnowledgeUnits(filters: UnitFilters): Promise<ApiRespon
 }
 
 export function getKnowledgeUnit(id: string, role: RoleCode) {
+  if (clientMode) return Promise.reject(new Error("最新接口未提供知识单元详情接口，请从文档工作区查看详情"))
   return call<UnitView>(
     { url: `knowledge/units/${encodeURIComponent(id)}/detail`, method: "post" },
     () => mock.getKnowledgeUnitApi(id, role)
   )
 }
 
-export async function createKnowledgeUnit(input: Omit<CreateUnitInput, "type"> & { type: UnitTypeCode }) {
+export async function createKnowledgeUnit(input: Omit<CreateUnitInput, "type"> & { type: UnitTypeCode }): Promise<ApiResponseData<{ id: string, type?: string, review_level: string, recognition_level: string, next_view?: string, candidate?: unknown }>> {
   const type = unitFilterOptions.unitType.find(option => option.code === input.type)?.storedValue as KnowledgeType | undefined
   if (!type) throw new Error("知识类型枚举值不存在")
+  if (clientMode) return backendApi.manualEntry({ type: type as import("./client/types").KnowledgeType, title: input.title, content: input.content, source: input.src, category_branch: input.categoryBranch, manual_meta: { scope: input.scope } }).then(data => ({ code: 0, data: data as unknown as { id: string, type?: string, review_level: string, recognition_level: string, next_view?: string, candidate?: unknown }, message: "操作成功" }))
   return request<ApiResponseData<{ id: string, type?: string, review_level: string, recognition_level: string, next_view?: string, candidate?: unknown }>>({
     url: "manual-form",
     method: "post",
@@ -153,16 +263,63 @@ export async function createKnowledgeUnit(input: Omit<CreateUnitInput, "type"> &
 }
 
 export function runKnowledgeAction(input: UnitActionInput) {
+  if (clientMode) {
+    if (input.action !== "request-share") return Promise.reject(new Error("当前最新接口未提供该知识操作"))
+    const scope = input.shareScope === "全网" ? { scope: "all" as const } : { scope: "provinces" as const, provinces: input.shareScope?.replace(/^指定省份：/, "").split("、").filter(Boolean) || [] }
+    return backendApi.applySharing({ card_id: input.id, ...scope }).then(() => ({ code: 0, data: {} as UnitView, message: "操作成功" }))
+  }
   const { role, id, ...data } = input
   return call<UnitView>({ url: `knowledge/units/${encodeURIComponent(id)}/actions`, method: "post", data }, () => mock.runKnowledgeActionApi(input))
 }
 
+export function runTodoAction(input: { sourceId: string, candidateId?: string, version?: string | number, action: string, reason?: string, expertIds?: string[], updated?: string, provinces?: string[] }) {
+  if (!clientMode) return runKnowledgeAction({ id: input.sourceId, role: "fj", action: input.action as UnitAction, reason: input.reason })
+  if (input.action === "publish") return backendApi.publishDocument(input.sourceId)
+  if (["approve-province", "confirm-city", "request-expert", "approve-province-expert", "reject-draft", "reject-city", "discard-city"].includes(input.action)) {
+    if (!input.candidateId || input.version === undefined) throw new Error("待办缺少候选编号或版本，无法提交审核")
+    const decision = input.action === "confirm-city" ? "confirm" : input.action === "request-expert" || input.action === "approve-province-expert" ? "expert" : input.action === "reject-draft" || input.action === "reject-city" ? "rejected" : input.action === "discard-city" ? "discard" : input.action === "approve-province" ? "approved" : "approve_publish"
+    return backendApi.reviewCandidate(input.sourceId, { candidate: input.candidateId, version: String(input.version), decision, note: input.reason, ...(input.expertIds?.length ? { expert_assignees: input.expertIds } : {}) })
+  }
+  if (["approve-sharing", "reject-sharing"].includes(input.action)) {
+    if (!input.updated) throw new Error("共享待办缺少版本时间，无法提交审核")
+    return backendApi.reviewSharing(input.sourceId, { updated: input.updated, decision: input.action === "approve-sharing" ? "approved" : "rejected", note: input.reason })
+  }
+  throw new Error("最新接口文档未提供该待办操作")
+}
+
 export function getDocuments(filters: DocumentFilters) {
+  if (clientMode) {
+    return backendApi.getDocumentPage({
+      page: filters.page || 1,
+      page_size: filters.pageSize || 10,
+      keyword: filters.keyword,
+      scope: filters.lib === "pub" ? "common" : filters.lib === "mine" ? "local" : undefined,
+      source: filters.source && filters.source !== "all" ? sourceCodes[filters.source] || filters.source : undefined,
+      state: filters.status && filters.status !== "all" ? documentStatusCodes[filters.status] || filters.status : undefined
+    }).then(response => ({
+      code: 0,
+      data: {
+        items: response.items.map(documentFromBackend),
+        total: response.total,
+        page: response.page,
+        pageSize: response.page_size,
+        hasMore: response.has_more
+      },
+      message: "操作成功"
+    }))
+  }
   return call<Page<DocumentView>>({ url: "pages/documents", method: "get", params: { page: filters.page || 1, page_size: filters.pageSize || 10, keyword: filters.keyword, scope: filters.lib === "pub" ? "common" : filters.lib === "mine" ? "local" : undefined, source: filters.source, status: filters.status } }, async () => localPage((await mock.getDocumentsApi(filters)).data, filters.page, filters.pageSize))
 }
 
 export function getDocumentStatistics(role: RoleCode) {
-  if (clientMode) return Promise.resolve(clientAdapter.result({ documents: 0, extracted: 0, citations: 0, byType: [] } as DocumentStatistics))
+  if (clientMode) {
+    return backendApi.getDocumentPage({ page: 1, page_size: 1 }).then(response => ({ code: 0, data: {
+      documents: response.statistics?.synced_documents || 0,
+      extracted: response.statistics?.extracted_units || 0,
+      citations: response.statistics?.monthly_citations || 0,
+      byType: (response.statistics?.by_type || []).map(item => ({ type: item.type as KnowledgeType, count: item.count }))
+    } as DocumentStatistics, message: "操作成功" }))
+  }
   if (useMock) return mock.getDocumentStatisticsApi(role)
   return request<ApiResponseData<{ statistics?: { synced_documents?: number, extracted_units?: number, monthly_citations?: number, by_type?: { type: string, count: number }[] } }>>({ url: "pages/documents", method: "get", params: { page: 1, page_size: 1 } }).then(response => ({ ...response, data: { documents: response.data.statistics?.synced_documents || 0, extracted: response.data.statistics?.extracted_units || 0, citations: response.data.statistics?.monthly_citations || 0, byType: response.data.statistics?.by_type || [] } }))
 }
@@ -180,6 +337,7 @@ export function getDocument(id: string, role: RoleCode) {
 }
 
 export function requestDocumentAccess(id: string, role: RoleCode) {
+  if (clientMode) return Promise.reject(new Error("最新接口文档未提供文档访问授权接口"))
   return call<string>(
     { url: `knowledge/documents/${encodeURIComponent(id)}/access-requests`, method: "post" },
     () => mock.requestDocumentAccessApi(id, role)
@@ -188,6 +346,7 @@ export function requestDocumentAccess(id: string, role: RoleCode) {
 
 /** 省级文档拥有方处理跨省查看申请；sourceId 为“申请角色:文档 ID”。 */
 export function decideDocumentAccess(sourceId: string, granted: boolean, reason?: string) {
+  if (clientMode) return Promise.reject(new Error("最新接口文档未提供文档访问授权接口"))
   const [requester, id] = sourceId.split(":", 2)
   return request<ApiResponseData<string>>({ url: `knowledge/documents/${encodeURIComponent(id)}/access-requests/${encodeURIComponent(requester)}/decision`, method: "post", data: { granted, reason } })
 }
@@ -208,6 +367,7 @@ export function uploadDocument(input: UploadDocumentInput, file?: File) {
 export const downloadDocument = (id: string) => clientMode ? downloadBlob(originalPath(id)) : request<Blob>({ url: `documents/${encodeURIComponent(id)}/original`, method: "get", responseType: "blob" })
 
 export function syncPublishedDocuments(role: RoleCode) {
+  if (clientMode) return backendApi.runAchievements().then(data => ({ code: 0, data: data.items.length, message: "操作成功" }))
   return call<number>(
     { url: "achievements/run", method: "post", data: {} },
     () => mock.syncPublishedDocumentsApi(role)
@@ -278,6 +438,34 @@ function withTodoTags(response: ApiResponseData<Page<TodoItem>>): ApiResponseDat
 }
 
 export function getTodos(role: RoleCode, page = 1, pageSize = 10) {
+  if (clientMode) {
+    return backendApi.getTodoPage({ page, page_size: pageSize, state: "pending" }).then((response) => {
+      const todoActionMap: Record<string, string> = { approve_publish: "publish", expert: "request-expert", rejected: "reject-draft", confirm: "confirm-city", approve: "approve-province" }
+      const items: TodoItem[] = response.items.map((item, index) => {
+        const rawActions = item.available_actions || []
+        const actionMapForTodo = item.category === "sharing" || item.category === "共享申请"
+          ? { approve: "approve-sharing", approved: "approve-sharing", reject: "reject-sharing", rejected: "reject-sharing" }
+          : todoActionMap
+        return {
+          id: item.id || `${item.source_id}-${item.candidate_id || index}`,
+          title: item.title,
+          category: item.category,
+          sourceId: item.source_id,
+          candidateId: item.candidate_id,
+          version: item.version,
+          updated: item.updated,
+          rawActions,
+          actions: rawActions.map(action => actionMapForTodo[action] || action).filter(Boolean) as TodoItem["actions"],
+          status: item.task_label || item.category,
+          owner: String(item.owner_name || item.owner || "—"),
+          content: item.content,
+          note: item.note,
+          checks: Array.isArray(item.check_results) ? item.check_results.map(check => String((check as Record<string, unknown>).label || "")) : undefined
+        }
+      })
+      return { code: 0, data: { items, total: response.total, page: response.page, pageSize: response.page_size, hasMore: response.has_more }, message: "操作成功" }
+    })
+  }
   return call<Page<TodoItem>>(
     { url: "pages/todos", method: "get", params: { page, page_size: pageSize } },
     async () => localPage((await mock.getTodosApi(role)).data, page, pageSize)
@@ -285,6 +473,7 @@ export function getTodos(role: RoleCode, page = 1, pageSize = 10) {
 }
 
 export function getAvailableExperts(params?: { keyword?: string, page?: number }) {
+  if (clientMode) return backendApi.getExperts(params).then(data => ({ code: 0, data, message: "操作成功" }))
   return request<ApiResponseData<{ items: { id: string, name: string, org: string, region?: string, specialty?: string, certification_count_365d?: number, hit_rate?: number | null }[], total: number, page: number, page_size: number, has_more: boolean }>>({
     url: "experts",
     method: "get",
@@ -293,6 +482,7 @@ export function getAvailableExperts(params?: { keyword?: string, page?: number }
 }
 
 export function handleExpertMention(input: { role: RoleCode, reply?: string, transfer?: string[] }) {
+  if (clientMode) return Promise.reject(new Error("最新接口未提供协作任务处理接口"))
   return call<{ reply?: string, transfer?: string[] }>(
     { url: "knowledge/todos/expert-mention", method: "post", data: input },
     () => mock.handleExpertMentionApi(input)
@@ -300,6 +490,7 @@ export function handleExpertMention(input: { role: RoleCode, reply?: string, tra
 }
 
 export function resolveTag(input: { role: RoleCode, name: string, action: "confirm" | "merge", target?: string }) {
+  if (clientMode) return Promise.reject(new Error("最新接口未提供分类标签待办处理接口"))
   return call<string>(
     { url: `knowledge/taxonomy/tags/${encodeURIComponent(input.name)}/decision`, method: "post", data: input },
     () => mock.resolveTagApi(input)
@@ -307,6 +498,7 @@ export function resolveTag(input: { role: RoleCode, name: string, action: "confi
 }
 
 export function completeSupplement(input: { id: string, role: RoleCode, content: string }) {
+  if (clientMode) return Promise.reject(new Error("最新接口未提供补充回答接口"))
   return call<string>(
     { url: `knowledge/qa/supplements/${encodeURIComponent(input.id)}/complete`, method: "post", data: { content: input.content } },
     () => mock.completeSupplementApi(input)
@@ -314,6 +506,7 @@ export function completeSupplement(input: { id: string, role: RoleCode, content:
 }
 
 export function confirmSupplement(input: { id: string, role: RoleCode, content: string }) {
+  if (clientMode) return Promise.reject(new Error("最新接口未提供补充回答确认接口"))
   return call<string>(
     { url: `knowledge/qa/supplements/${encodeURIComponent(input.id)}/confirm`, method: "post", data: { content: input.content } },
     () => mock.confirmSupplementApi(input)
@@ -321,6 +514,7 @@ export function confirmSupplement(input: { id: string, role: RoleCode, content: 
 }
 
 export function handleAccess(input: { role: RoleCode, key: string, granted: boolean, reason?: string }) {
+  if (clientMode) return Promise.reject(new Error("最新接口未提供知识访问授权接口"))
   const { role, ...data } = input
   return call<string>({ url: `knowledge/access-requests/${encodeURIComponent(input.key)}/decision`, method: "post", data }, () => mock.handleAccessApi(input))
 }
@@ -336,6 +530,22 @@ export function getOperations(role: RoleCode) {
 }
 
 export function getOperationExperts() {
+  if (clientMode) {
+    return backendApi.getOperationsPage().then(response => ({ code: 0, data: {
+      total: response.total,
+      items: response.items.map(item => ({
+        id: String(item.id || ""),
+        name: String(item.name || ""),
+        org: String(item.org || ""),
+        role: String(item.role || ""),
+        until: "",
+        status: String(item.status || item.role_label || ""),
+        version: item.version
+      } as PermissionUser & { version?: string })),
+      organizations: response.organizations || [],
+      roles: response.roles || []
+    }, message: "操作成功" }))
+  }
   return call<{ total: number, items: PermissionUser[], organizations: string[], roles: string[] }>(
     { url: "pages/operations", method: "get" },
     async () => ({ code: 0, data: { total: 0, items: [], organizations: [], roles: [] }, message: "操作成功" })
@@ -343,6 +553,9 @@ export function getOperationExperts() {
 }
 
 export function saveOperationExperts(items: Array<Partial<PermissionUser> & { id?: string, version?: string, change_reason?: string, enabled?: boolean }>) {
+  if (clientMode) {
+    return backendApi.saveOperations(items.map(item => ({ id: item.id, version: item.version, name: item.name, org: item.org, role: item.role, remark: (item as { remark?: string }).remark, change_reason: item.change_reason, enabled: item.enabled }))).then(data => ({ code: 0, data, message: "操作成功" }))
+  }
   return call<{ ids: string[], success_count: number, failure_count: number }>(
     { url: "operations/save", method: "post", data: { items } },
     async () => ({ code: 0, data: { ids: [], success_count: items.length, failure_count: 0 }, message: "操作成功" })
@@ -350,6 +563,7 @@ export function saveOperationExperts(items: Array<Partial<PermissionUser> & { id
 }
 
 export function previewOperationExperts(file: File) {
+  if (clientMode) return backendApi.previewOperations(file).then(data => ({ code: 0, data, message: "操作成功" }))
   return call<{ total: number, valid_count: number, failure_count: number, items: PermissionUser[], errors: unknown[] }>(
     { url: "operations/preview", method: "post", headers: { "Content-Type": "application/octet-stream" }, data: file },
     async () => ({ code: 0, data: { total: 0, valid_count: 0, failure_count: 0, items: [], errors: [] }, message: "操作成功" })
@@ -357,6 +571,7 @@ export function previewOperationExperts(file: File) {
 }
 
 export function downloadOperationTemplate() {
+  if (clientMode) return backendApi.downloadOperationsTemplate()
   return request<Blob>({ url: "operations/template", method: "get", responseType: "blob" })
 }
 

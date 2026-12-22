@@ -221,6 +221,10 @@ export interface TodoItem {
   title: string
   category: string
   sourceId: string
+  candidateId?: string
+  version?: string | number
+  updated?: string
+  rawActions?: string[]
   actions: UnitAction[] | ("grant-access" | "deny-access" | "grant-document-access" | "deny-document-access" | "complete-supplement" | "confirm-supplement" | "confirm-tag" | "merge-tag" | "submit-reply" | "transfer-expert" | "approve-tag" | "keep-tag" | "approve-type" | "reject-type")[]
   status: string
   owner: string

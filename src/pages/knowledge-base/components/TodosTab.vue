@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import type { RoleCode, TodoItem, UnitAction } from "../types"
-import { completeSupplement, confirmSupplement, decideDocumentAccess, getAvailableExperts, getOperationList, getTodos, handleAccess, handleExpertMention, manageTaxonomy, resolveTag, runKnowledgeAction } from "../api"
+import { clientMode, completeSupplement, confirmSupplement, decideDocumentAccess, getAvailableExperts, getOperationList, getTodos, handleAccess, handleExpertMention, manageTaxonomy, resolveTag, runTodoAction } from "../api"
 import { useInfinitePage } from "../composables/useInfinitePage"
 import { confirmAction } from "../confirm"
 import { actionLabels, stageLabel } from "../constants"
@@ -11,7 +11,8 @@ const listRoot = ref<HTMLElement>()
 const pageSize = ref(10)
 const { items: todos, total, currentPage, loading, loadPage, refresh } = useInfinitePage(listRoot, async page => (await getTodos(props.role, page, pageSize.value)).data)
 // 标签类待办当前不展示，统一在列表层过滤，mock 与接口模式行为一致。
-const visibleTodos = computed(() => todos.value.filter(todo => todo.category !== "标签"))
+const clientActions = new Set(["publish", "approve-sharing", "reject-sharing", "approve-province", "confirm-city", "request-expert", "reject-draft", "discard-city"])
+const visibleTodos = computed<TodoItem[]>(() => todos.value.filter(todo => todo.category !== "标签").map(todo => clientMode ? { ...todo, actions: todo.actions.filter(action => clientActions.has(action as string)) } as TodoItem : todo))
 function changePageSize(size: number) {
   pageSize.value = size
   currentPage.value = 1
@@ -84,6 +85,8 @@ const todoLabels: Record<string, string> = {
   "accept-expert": "认可专家认证",
   "return-expert": "退回专家修改",
   "publish": "通过入库",
+  "approve-sharing": "通过共享申请",
+  "reject-sharing": "退回共享申请",
   "trial": "先在 2 个同类省试用",
   "reject-share": "退回，保留本省",
   "grant-access": "同意授权",
@@ -171,8 +174,8 @@ function todoMetaTags(todo: TodoItem) {
 }
 
 // 原型将辅助和退回操作排在左侧，主要确认操作排在最右侧。
-const primaryActions = ["approve-province", "recognize", "confirm-tag", "grant-access", "grant-document-access", "publish", "certify", "submit-reply", "confirm-supplement", "complete-supplement", "approve-tag", "approve-type", "accept-expert", "confirm-city", "submit-province"]
-const rejectActions = ["discard-city", "reject-city", "reject-draft", "reject-expert", "return-expert", "reject-share", "deny-access", "deny-document-access"]
+const primaryActions = ["approve-province", "recognize", "confirm-tag", "grant-access", "grant-document-access", "publish", "approve-sharing", "certify", "submit-reply", "confirm-supplement", "complete-supplement", "approve-tag", "approve-type", "accept-expert", "confirm-city", "submit-province"]
+const rejectActions = ["discard-city", "reject-city", "reject-draft", "reject-expert", "return-expert", "reject-share", "reject-sharing", "deny-access", "deny-document-access"]
 function secondaryActions(todo: TodoItem) {
   return todo.actions.filter(action => !primaryActions.includes(action)).sort((left, right) => Number(rejectActions.includes(right)) - Number(rejectActions.includes(left)))
 }
@@ -282,7 +285,7 @@ async function handle(todo: TodoItem, action: string) {
     } else if (action === "grant-document-access" || action === "deny-document-access") {
       await decideDocumentAccess(todo.sourceId, action === "grant-document-access", reason)
     } else {
-      await runKnowledgeAction({ id: todo.sourceId, role: props.role, action: action as UnitAction, reason })
+      await runTodoAction({ sourceId: todo.sourceId, candidateId: todo.candidateId, version: todo.version, action, reason })
     }
     ElMessage.success("处理完成，知识状态与流转记录已更新")
     await refresh()
@@ -308,8 +311,15 @@ async function confirmExpert() {
   }
   if (!await confirmAction(expertPurpose.value === "transfer" ? "转交专家" : actionName(expertAction.value), `${activeTodo.value.title}；专家：${selectedExpertNames.value.join("、")}`)) return
   try {
-    if (expertPurpose.value === "transfer") await handleExpertMention({ role: props.role, transfer: selectedExpertNames.value })
-    else await runKnowledgeAction({ id: activeTodo.value.sourceId, role: props.role, action: expertAction.value, experts: selectedExpertNames.value })
+    if (expertPurpose.value === "transfer") {
+      await handleExpertMention({ role: props.role, transfer: selectedExpertNames.value })
+    } else {
+      const expertIds = expertNames.value
+        .filter(item => selectedExpertNames.value.includes(item.name))
+        .map(item => (item as { id?: string }).id)
+        .filter((id): id is string => !!id)
+      await runTodoAction({ sourceId: activeTodo.value.sourceId, candidateId: activeTodo.value.candidateId, version: activeTodo.value.version, action: expertAction.value, expertIds })
+    }
     expertDialog.value = false
     ElMessage.success(expertPurpose.value === "transfer" ? "已转交所选专家" : "已通过并提请所选专家认证")
     await refresh()
@@ -326,8 +336,8 @@ async function confirmScope() {
   }
   if (!await confirmAction("发布到通用库", `${activeTodo.value.title}；共享范围：${scopeMode.value === "全网" ? "全网" : chosenProvinces.value.join("、")}`)) return
   try {
-    const shareScope = scopeMode.value === "全网" ? "全网" : `指定省份：${chosenProvinces.value.join("、")}`
-    await runKnowledgeAction({ id: activeTodo.value.sourceId, role: props.role, action: "publish", shareScope })
+    const action = activeTodo.value.category === "sharing" || activeTodo.value.category === "共享申请" ? "approve-sharing" : "publish"
+    await runTodoAction({ sourceId: activeTodo.value.sourceId, candidateId: activeTodo.value.candidateId, version: activeTodo.value.version, updated: activeTodo.value.updated, action })
     scopeDialog.value = false
     ElMessage.success("已发布到通用库")
     await refresh()
