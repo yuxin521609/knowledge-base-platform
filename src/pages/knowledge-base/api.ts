@@ -7,6 +7,7 @@ import { originalPath } from "./client/api"
 import { downloadBlob } from "./client/http"
 import { unitFilterOptions } from "./constants"
 import * as mock from "./mock"
+import { displayStorageTime } from "./presentation"
 
 export const clientMode = clientAdapter.clientMode
 
@@ -33,7 +34,11 @@ const actionMap: Record<string, UnitAction> = { sharing: "request-share" }
 const documentStatusCodes: Record<string, string> = { "待抽取": "uploaded", "正在抽取": "extracting", "部分完成，待续跑": "partial", "抽取失败": "failed", "待逐条校核": "review", "发布中": "publishing", "已抽取": "published" }
 
 function unitFromBackend(item: backendApi.KnowledgePageItem, filters?: backendApi.PageFilters): UnitView {
-  const type = typeByCode[typeCodeAliases[item.knowledge_type || ""] || item.knowledge_type || ""] || typeByLabel[item.category_label?.split(" /")[0] || ""] || "事实结论"
+  const category = (item.category_path?.length ? item.category_path : item.category_label?.split("/") || []).map(label => label.trim()).filter(label => !!label && label !== "—")
+  const categoryType = typeCodeAliases[item.category_id?.split(".")[0] || ""]
+  const businessType = item.knowledge_type || ""
+  const type = typeByCode[categoryType] || typeByLabel[category[0]] || typeByCode[typeCodeAliases[businessType] || businessType] || "事实结论"
+  const subtype = (category.length > 1 || typeByLabel[category[0]] ? category.slice(1) : category).join(" / ")
   const actions = (item.available_actions || []).map(action => actionMap[action]).filter(Boolean) as UnitAction[]
   const availableActions = item.available_actions || []
   const published = item.published === true || item.review_level === "published" || item.knowledge_state === "published"
@@ -49,7 +54,7 @@ function unitFromBackend(item: backendApi.KnowledgePageItem, filters?: backendAp
     createdAt: item.published_at || undefined,
     by: item.author || "—",
     lib: item.library_label?.trim() || "—",
-    subtype: item.category_label || "—",
+    subtype,
     analysisDimension: item.dimension || "—",
     industry: item.industry,
     lv: item.recognition_level === "expert" ? 2 : item.recognition_level === "province" ? 1 : 0,
@@ -60,8 +65,8 @@ function unitFromBackend(item: backendApi.KnowledgePageItem, filters?: backendAp
     actions,
     locked: false,
     accessStatus: "none",
-    canReview: !published && (item.available_actions
-      ? availableActions.some(action => ["review", "recognize", "discard", "rejected", "approve_publish", "expert", "confirm", "approve", "approved", "submit_province"].includes(action))
+    canReview: !published && (!item.held || item.category_only === true) && (item.available_actions
+      ? availableActions.some(action => ["review", "recognize", "rejected", "approve_publish", "expert", "confirm", "approve", "approved", "submit_province"].includes(action))
       : item.actions?.review === true),
     revisionTarget: published && availableActions.includes("revise") && item.document_id && item.candidate_id
       ? { documentId: item.document_id, candidateId: item.candidate_id }
@@ -425,7 +430,7 @@ function withTodoTags(response: ApiResponseData<Page<TodoItem>>): ApiResponseDat
           { k: "分析维度", v: pick("dimension") },
           { k: "行业", v: pick("industry") },
           { k: "贡献人", v: pick("author") },
-          { k: "入库时间", v: pick("published_at") }
+          { k: "入库时间", v: pick("published_at") ? displayStorageTime(pick("published_at")) : "" }
         ]
     return { ...item, tags: tags.filter(tag => tag.v) }
   })

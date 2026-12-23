@@ -10,6 +10,7 @@ import { documentStates, hostIdentity } from "../client/display"
 import { errorText } from "../client/http"
 import { useInfinitePage } from "../composables/useInfinitePage"
 import { confirmAction } from "../confirm"
+import { displayStorageTime } from "../presentation"
 import { getOwnRegion } from "../role"
 
 const props = defineProps<{ role: RoleCode, initialSource?: string }>()
@@ -104,18 +105,21 @@ async function loadStatistics() {
 }
 
 function libraryLabel(lib: string) {
-  return lib === "通用库" ? "通用库" : `${lib}库${lib === ownLibrary.value ? "（本省）" : ""}`
+  const name = lib.trim()
+  if (!name || name === "未提供" || name === "—") return "—"
+  return name.endsWith("库") ? name : `${name}库`
 }
 
 function libraryTone(lib: string) {
-  return lib === "通用库" ? "shared" : lib === ownLibrary.value ? "mine" : "other"
+  const label = libraryLabel(lib)
+  return label === "通用库" ? "shared" : label === libraryLabel(ownLibrary.value) && label !== "—" ? "mine" : "other"
 }
 
 function uploadedAt(doc: DocumentView) {
-  if (clientMode) return doc.uploadedAt || "—"
+  if (clientMode) return displayStorageTime(doc.uploadedAt)
   const oldDates: Record<string, string> = { D1: "2026-11-05", D5: "2026-08-22", D6: "2026-05-30", D7: "2026-03-18", D8: "2025-12-10", D9: "2025-10-15", D10: "2026-06-03", D11: "2026-03-21" }
   const date = doc.uploadedAt || oldDates[doc.id] || doc.by.match(/\d{4}-\d{2}-\d{2}/)?.[0]
-  return date || "—"
+  return displayStorageTime(date)
 }
 
 function uploader(doc: DocumentView) {
@@ -273,17 +277,12 @@ watch(() => props.initialSource, (source) => {
             <span class="library-tag" :data-tone="libraryTone(scope.row.lib)">{{ libraryLabel(scope.row.lib) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="场景" min-width="110">
-          <template #default="scope">
-            {{ scope.row.scene || '—' }}
-          </template>
-        </el-table-column>
         <el-table-column label="上传人" min-width="150" show-overflow-tooltip>
           <template #default="scope">
             {{ uploader(scope.row as DocumentView) }}
           </template>
         </el-table-column>
-        <el-table-column label="上传时间" width="118">
+        <el-table-column label="上传时间" min-width="170">
           <template #default="scope">
             {{ uploadedAt(scope.row as DocumentView) }}
           </template>

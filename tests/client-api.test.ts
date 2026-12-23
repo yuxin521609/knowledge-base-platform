@@ -329,7 +329,7 @@ it("待办地市提交和共享范围分别使用文档审核与共享审核接�
 it("知识条目用真实入库时间转换为北京时间，保留后端库房名称", async () => {
   vi.stubEnv("VITE_CLIENT_KNOWLEDGE_BASE", "/api/v1/knowledge")
   adapter.mockImplementationOnce(async config => ({
-    data: { data: { items: [{ id: cardId, title: "测试", library_label: "福建库", citation_count: 12, review_level: "draft", published_at: "2026-12-23T05:39:37.240229+00:00", flow: [{ at: "2026-12-22" }] }], page: 1, page_size: 10, total: 1, has_more: false } },
+    data: { data: { items: [{ id: cardId, title: "测试", library_label: "福建库", citation_count: 12, category_id: "M.1", category_label: "方法知识 / 分析框架与范式", knowledge_type: "fact", review_level: "draft", published_at: "2026-12-23T05:39:37.240229+00:00", flow: [{ at: "2026-12-22" }] }], page: 1, page_size: 10, total: 1, has_more: false } },
     status: 200,
     statusText: "OK",
     headers: {},
@@ -340,6 +340,7 @@ it("知识条目用真实入库时间转换为北京时间，保留后端库房�
   const [unit] = (await getKnowledgeUnits({ role: "fj" })).data.items
   expect(unit.lib).toBe("福建库")
   expect(unit.cites).toBe(12)
+  expect(unit).toMatchObject({ type: "分析方法", subtype: "分析框架与范式" })
   expect(storedAt(unit)).toBe("2026-12-23 13:39:37")
   expect(storedAt({ ...unit, createdAt: undefined })).toBe("2026-12-22")
 })
@@ -369,4 +370,28 @@ it("已入库知识隐藏审核，并按后端权限给出修改入口和流转�
     flowNodes,
     log: [["2026-12-23T05:44:18+00:00", "林工", "approve_publish", ""]]
   })
+})
+
+it("待核验且仅能修改或丢弃的候选不显示审核入口", async () => {
+  vi.stubEnv("VITE_CLIENT_KNOWLEDGE_BASE", "/api/v1/knowledge")
+  adapter.mockImplementationOnce(async config => ({
+    data: { data: {
+      items: [
+        { id: "held", review_level: "draft", held: true, actions: { review: true }, available_actions: ["revise", "discard"] },
+        { id: "discard-only", review_level: "draft", available_actions: ["discard"] },
+        { id: "recognizable", review_level: "draft", available_actions: ["recognize"] }
+      ],
+      page: 1,
+      page_size: 10,
+      total: 3,
+      has_more: false
+    } },
+    status: 200,
+    statusText: "OK",
+    headers: {},
+    config
+  }))
+  const { getKnowledgeUnits } = await import("@/pages/knowledge-base/api")
+  const { data } = await getKnowledgeUnits({ role: "fj" })
+  expect(data.items.map(item => item.canReview)).toEqual([false, false, true])
 })

@@ -79,6 +79,8 @@ export interface KnowledgePageItem {
   candidate_id?: string
   title?: string
   content?: string
+  category_id?: string
+  category_path?: string[]
   category_label?: string
   knowledge_type?: string
   origin?: string
@@ -98,6 +100,8 @@ export interface KnowledgePageItem {
   actions?: { review?: boolean }
   available_actions?: string[]
   published?: boolean
+  held?: boolean
+  category_only?: boolean
   knowledge_state?: string
   history?: FlowEvent[]
   flow?: FlowEvent[]

@@ -97,6 +97,10 @@ let requestId = 0
 let loadedOverviewKey = ""
 let fallbackFiltersRequested = false
 
+function unitSubtype(unit: UnitView) {
+  return unit.client ? unit.subtype || "" : knowledgeSubtype(unit)
+}
+
 function libraryName(unit: UnitView) {
   if (clientMode) return unit.lib || "—"
   if (unit.city && unit.stage === "c0") return `${unit.city}市 · 地市内`
@@ -446,7 +450,7 @@ watch(() => props.selectedId, (id) => {
         <article v-for="unit in visibleUnits" :key="unit.id" class="kb-unit" :data-id="unit.id">
           <span class="kb-ribbon" :style="ribbonStyle(unit)">{{ unit.client?.status || knowledgeStatus(unit) }}</span>
           <div class="kb-uhead">
-            <span class="unit-type" :data-type="unit.type">{{ unit.client?.review ? unit.client.review.candidate.knowledge_type || unit.client.review.candidate.effective_category?.path[0] || unit.client.review.candidate.category_path?.[0] || '类型未提供' : typeNames[unit.type] }}<template v-if="knowledgeSubtype(unit)"> · {{ knowledgeSubtype(unit) }}</template></span>
+            <span class="unit-type" :data-type="unit.type">{{ unit.client?.review ? unit.client.review.candidate.knowledge_type || unit.client.review.candidate.effective_category?.path[0] || unit.client.review.candidate.category_path?.[0] || '类型未提供' : typeNames[unit.type] }}<template v-if="unitSubtype(unit)"> · {{ unitSubtype(unit) }}</template></span>
             <strong class="kb-utitle" @click="detailUnit = unit; detailDialog = true">{{ unit.title }}</strong>
             <span class="unit-source" :style="sourceStyle(unit)">{{ unit.client?.source || knowledgeSource(unit) }}</span>
             <span class="unit-library" :data-tone="libraryTone(unit)">{{ libraryName(unit) }}</span>
@@ -606,7 +610,7 @@ watch(() => props.selectedId, (id) => {
     <el-dialog v-model="detailDialog" class="unit-detail-dialog" :title="detailUnit?.title || '知识详情'" width="min(860px, calc(100vw - 32px))" align-center append-to-body>
       <template v-if="detailUnit">
         <div class="unit-detail-tags">
-          <span class="unit-type" :data-type="detailUnit.type">{{ typeNames[detailUnit.type] }}<template v-if="knowledgeSubtype(detailUnit)"> · {{ knowledgeSubtype(detailUnit) }}</template></span>
+          <span class="unit-type" :data-type="detailUnit.type">{{ typeNames[detailUnit.type] }}<template v-if="unitSubtype(detailUnit)"> · {{ unitSubtype(detailUnit) }}</template></span>
           <span class="unit-library" :data-tone="libraryTone(detailUnit)">{{ libraryName(detailUnit) }}</span>
           <span class="unit-quality">{{ qualityLabel(detailUnit.lv) }}</span>
         </div>

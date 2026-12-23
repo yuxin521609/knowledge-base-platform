@@ -8,6 +8,7 @@ import { getCategories, manualEntry, upload } from "./client/api"
 import { errorText } from "./client/http"
 import { confirmAction } from "./confirm"
 import { unitFilterOptions } from "./constants"
+import { displayStorageTime } from "./presentation"
 import { getKnowledgeRole, getOwnRegion } from "./role"
 
 defineOptions({ name: "KnowledgeBaseNew" })
@@ -31,11 +32,7 @@ const backendFilters = ref<PageFilters>({})
 const session = getHostSession()
 const contributor = typeof session?.userName === "string" ? session.userName.trim() : ""
 const entryTime = ref(new Date())
-const displayTime = computed(() => new Intl.DateTimeFormat("zh-CN", {
-  timeZone: "Asia/Shanghai",
-  dateStyle: "medium",
-  timeStyle: "medium"
-}).format(entryTime.value))
+const displayTime = computed(() => displayStorageTime(entryTime.value.toISOString()))
 const categories = computed(() => backendFilters.value.classifications || [])
 const manualCategories = computed(() => categories.value.filter(node => node.level === 1))
 const selectedCategory = computed(() => manualCategories.value.find(item => item.code === categoryCode.value))
