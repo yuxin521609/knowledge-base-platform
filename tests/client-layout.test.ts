@@ -371,13 +371,58 @@ it("点击分类只改变列表总数，知识状态须点击搜索后生效", a
   load.mockClear()
   page.findAllComponents({ name: "ElSelect" })[1].vm.$emit("update:modelValue", "published")
   const keyword = page.get(".kb-filter-keyword input")
-  await keyword.setValue("售电量")
-  await keyword.trigger("keyup.enter")
   await flushPromises()
   expect(load).not.toHaveBeenCalled()
   await page.findAll("button").find(button => button.text().trim() === "搜索")!.trigger("click")
   await flushPromises()
-  expect(load).toHaveBeenLastCalledWith(expect.objectContaining({ review_level: "published", category_id: undefined, page_size: 1 }))
+  expect(load).toHaveBeenLastCalledWith(expect.objectContaining({ review_level: "published", category_id: undefined, page_size: 1, keyword: "" }))
   expect(cards()).toEqual(["8", "2", "6"])
   expect(page.getComponent({ name: "ElPagination" }).props("total")).toBe(2)
+  load.mockClear()
+  await keyword.setValue("售电量")
+  await keyword.trigger("keyup.enter")
+  await flushPromises()
+  expect(load).toHaveBeenCalledWith(expect.objectContaining({ keyword: "售电量", review_level: "published" }))
+})
+
+it("上传校核在候选卡片内修改，丢弃直接办理并显示撤销", async () => {
+  const id = "d".repeat(64)
+  const backend = await import("@/pages/knowledge-base/client/api")
+  const discard = vi.spyOn(backend, "reviewCandidate").mockResolvedValue({ status: "pending", discarded: true, history: [] })
+  const candidate = { id: "c01", version: "v01", subject: "售电量", relation: "同比", object: "增长 5%", kind: "observation", stage: "province", available_actions: ["revise", "discard"], decision: { status: "pending" }, evidence: [] }
+  const document = { id, filename: "校核.docx", kind: "常规报告", state: "review", count: 1, workflow: { role: "province", library: "山东", author: "甲" }, candidates: [candidate] }
+  calls.getDocument.mockResolvedValue(document)
+  const page = await renderForm("upload", `documentId=${id}`)
+  const card = page.get("article.client-card")
+  await card.findAll("button").find(button => button.text() === "修改")!.trigger("click")
+  expect(card.get("textarea").element.value).toBe("增长 5%")
+  await card.findAll("button").find(button => button.text() === "取消")!.trigger("click")
+  calls.getDocument.mockResolvedValueOnce(document).mockResolvedValueOnce({
+    ...document,
+    candidates: [{ ...candidate, available_actions: ["restore"], decision: { status: "pending", discarded: true } }]
+  })
+  await card.findAll("button").find(button => button.text() === "丢弃")!.trigger("click")
+  await flushPromises()
+  expect(discard).toHaveBeenCalledWith(id, { candidate: "c01", version: "v01", decision: "discard" })
+  expect(card.text()).toContain("已丢弃")
+  expect(card.text()).toContain("撤销")
+})
+
+it("待办按原型阶段展示按钮，待认可不会出现丢弃或通用修改", async () => {
+  const backend = await import("@/pages/knowledge-base/client/api")
+  vi.spyOn(backend, "getTodoPage").mockResolvedValue({
+    items: [
+      { id: "held", category: "candidate", source_id: "doc01", title: "待核验条目", task_label: "待认可", available_actions: ["revise", "discard"] },
+      { id: "recognize", category: "candidate", source_id: "doc02", title: "待认可条目", task_label: "待认可", available_actions: ["recognize", "rejected", "revise"], action_labels: { recognize: "其它名称", rejected: "驳回" } },
+      { id: "city", category: "candidate", source_id: "doc03", title: "地市条目", task_label: "待地市确认", available_actions: ["confirm", "discard", "revise"] },
+      { id: "returned", category: "candidate", source_id: "doc04", title: "退回条目", task_label: "退回修改", available_actions: ["revise"] }
+    ],
+    page: 1,
+    page_size: 10,
+    total: 4,
+    has_more: false
+  })
+  const page = await render("todos")
+  const buttons = page.findAll(".todo-actions").map(group => group.findAll("button").map(button => button.text()))
+  expect(buttons).toEqual([[], ["退回修改", "认可"], ["丢弃", "确认"], ["稍后修改", "修改并重新提交"]])
 })

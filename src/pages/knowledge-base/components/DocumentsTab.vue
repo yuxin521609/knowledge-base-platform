@@ -328,7 +328,7 @@ watch(() => props.initialSource, (source) => {
               {{ unit.type }}
             </el-tag><strong>{{ unit.title }}</strong><p>{{ unit.content }}</p><small>出处：{{ detail.name }} · {{ unit.src }} · 适用：{{ detail.scene }} · {{ detail.lib }}</small>
           </div><small v-if="detailPreview.length"><template v-if="clientMode">已发布总数：{{ detailPublishedCount }}；当前展示 {{ detailPreview.length }} 条。</template><template v-else>{{ mockDocuments ? '原型展示' : '展示' }}前 {{ detailPreview.length }} 条，完整 {{ detail.extractedCount }} 条已入库。</template></small>
-        </div><el-empty v-else :description="clientMode ? '暂无已发布知识预览，可进入详情继续校核和发布' : detail.locked ? '他省材料：目录可见，内容需授权。' : '尚未抽取知识单元，可回到列表点“按模板抽取”。'" :image-size="64" />
+        </div><el-empty v-else :description="clientMode ? '暂无已发布知识预览' : detail.locked ? '他省材料：目录可见，内容需授权。' : '尚未抽取知识单元，可回到列表点“按模板抽取”。'" :image-size="64" />
       </template>
     </el-dialog>
   </div>

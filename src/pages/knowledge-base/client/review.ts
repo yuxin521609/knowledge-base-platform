@@ -1,5 +1,21 @@
-import type { Candidate, DocumentRecord } from "./types"
+import type { Candidate, DocumentRecord, Revision } from "./types"
 import { knownCandidate, knownDocument, stages } from "./display"
+
+export function candidateRevision(item: Candidate, object = item.object, note = ""): Revision {
+  return {
+    candidate: item.id,
+    version: item.version,
+    subject: item.subject,
+    relation: item.relation,
+    object,
+    kind: item.kind,
+    time_text: item.time_text || "",
+    region: item.region || "",
+    category_id: item.effective_category?.code || item.category_id || null,
+    quotes: item.evidence?.map(entry => entry.quote) || [],
+    note
+  }
+}
 
 export function candidateReviewOptions(doc: DocumentRecord, item: Candidate) {
   const options = [{ value: "approved", label: item.stage === "city" ? "送省级审核" : item.stage === "hq" ? "送专家认证" : "审核通过，待发布" }, { value: "pending", label: "保持当前环节" }]

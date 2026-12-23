@@ -4,13 +4,12 @@ import { confirmAction } from "../confirm"
 import { batchReviewCandidates, extract, getDocument, originalPath, previewDocument, publishDocument, reviewCandidate, reviewCorrection, reviseCandidate } from "./api"
 import { dateTime, documentStates, fileSize, hostIdentity, kinds, knownCandidate, knownDocument, libraryName, stages } from "./display"
 import { ClientApiError, errorText, saveDownload } from "./http"
-import { candidateReviewOptions } from "./review"
+import { candidateReviewOptions, candidateRevision } from "./review"
 
 const props = defineProps<{
   id: string
   library?: Library
   uploadFlow?: boolean
-  revisionCandidateId?: string
 }>()
 const emit = defineEmits<{ loaded: [state: string], finished: [] }>()
 const doc = ref<DocumentRecord>()
@@ -26,6 +25,8 @@ const category = ref<string | null>(null)
 const note = ref("")
 const revising = ref<Candidate>()
 const revision = ref<Revision>()
+const inlineCandidate = ref<Candidate>()
+const inlineContent = ref("")
 const identity = hostIdentity()
 const known = computed(() => !identity.unknownRole && !!doc.value && knownDocument(doc.value))
 const progress = computed(() => doc.value?.restart_id ? doc.value.restart_progress : doc.value)
@@ -35,20 +36,12 @@ const canPublish = computed(() => known.value && !!doc.value && ["review", "publ
 let timer: ReturnType<typeof setTimeout> | undefined
 let alive = true
 let loadSequence = 0
-let promptedRevision = ""
 async function refresh() {
   const sequence = ++loadSequence
   const result = await getDocument(props.id)
   if (alive && sequence === loadSequence) {
     doc.value = result
     emit("loaded", result.state)
-    if (props.revisionCandidateId && promptedRevision !== props.revisionCandidateId) {
-      const item = result.candidates?.find(candidate => candidate.id === props.revisionCandidateId)
-      if (item && known.value && knownCandidate(item) && !running.value && !result.restart_id && mayRevise(item) && !item.decision?.discarded && (!item.correction || ["rejected", "published"].includes(item.correction.status)) && ["review", "published"].includes(result.state)) {
-        promptedRevision = item.id
-        openRevision(item)
-      }
-    }
   }
 }
 async function poll() {
@@ -264,8 +257,77 @@ async function submitReview() {
 }
 function openRevision(item: Candidate) {
   revising.value = item
-  revision.value = { candidate: item.id, version: item.version, subject: item.subject, relation: item.relation, object: item.object, kind: item.kind, time_text: item.time_text || "", region: item.region || "", category_id: item.effective_category?.code || item.category_id || null, quotes: item.evidence?.map(entry => entry.quote) || [], note: "" }
+  revision.value = candidateRevision(item)
 }
+function beginCandidateEdit(item: Candidate) {
+  if (!props.uploadFlow) {
+    openRevision(item)
+    return
+  }
+  inlineCandidate.value = item
+  inlineContent.value = item.object
+}
+
+function inlineDecision(item: Candidate) {
+  return doc.value?.bulk_items?.find(row => row.candidate === item.id && row.version === item.version)?.decision
+    || item.available_actions?.find(action => ["confirm", "recognize", "approve_publish"].includes(action))
+}
+
+async function saveCandidateContent() {
+  const item = inlineCandidate.value
+  const content = inlineContent.value.trim()
+  if (!item || busy.value) return
+  if (!content) {
+    ElMessage.warning("请输入修改后的知识内容")
+    return
+  }
+  busy.value = true
+  issue.value = ""
+  try {
+    const latest = await freshCandidate(item)
+    if (!mayRevise(latest) || latest.decision?.discarded) throw new Error("当前候选状态不允许修改")
+    const body = candidateRevision(latest, content, "修改知识内容")
+    const decision = latest.published ? undefined : inlineDecision(latest)
+    if (!await confirmAction(decision ? "保存并确认" : "保存修改", item.subject)) return
+    if (decision) {
+      const { candidate, version, ...revision } = body
+      const result = await batchReviewCandidates(props.id, [{ candidate, version, decision, revision }])
+      inlineCandidate.value = undefined
+      await refresh()
+      if (result.failure_count) {
+        ElMessage.warning("确认未完成，请核对刷新后的候选状态")
+        return
+      }
+    } else {
+      await reviseCandidate(props.id, body)
+      inlineCandidate.value = undefined
+      await refresh()
+    }
+    ElMessage.success(decision ? "已保存并确认" : latest.published ? "已提交更正审核" : "已保存修改，请继续校核")
+  } catch (error) {
+    issue.value = errorText(error)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function discardOrRestore(item: Candidate) {
+  if (busy.value) return
+  busy.value = true
+  issue.value = ""
+  try {
+    const latest = await freshCandidate(item)
+    const decision = item.decision?.discarded ? "restore" : "discard"
+    if (!decisions(latest).some(option => option.value === decision)) throw new Error("当前候选状态已变化，请核对最新结果")
+    await reviewCandidate(props.id, { candidate: latest.id, version: latest.version, decision })
+    await refresh()
+  } catch (error) {
+    issue.value = errorText(error)
+  } finally {
+    busy.value = false
+  }
+}
+
 async function submitRevision() {
   const item = revising.value
   if (busy.value || !item || !revision.value)
@@ -331,6 +393,7 @@ async function correction(item: Candidate, result: "approved" | "rejected") {
 }
 watch(() => props.id, () => {
   doc.value = undefined
+  inlineCandidate.value = undefined
   preview.value = undefined
   void load()
 }, { immediate: true })
@@ -395,18 +458,24 @@ onBeforeUnmount(() => {
           </el-tag><el-tag v-if="item.decision?.discarded" type="danger">
             已丢弃
           </el-tag>
-        </div><p class="client-pre">
+        </div><el-input v-if="inlineCandidate?.id === item.id" v-model="inlineContent" type="textarea" :rows="4" :disabled="busy" aria-label="知识内容" /><p v-else class="client-pre">
           {{ item.object }}
         </p><dl class="client-meta">
           <div><dt>统计期 / 地区</dt><dd>{{ item.time_text || '—' }} / {{ item.region || '—' }}</dd></div><div><dt>当前分类</dt><dd>{{ item.effective_category?.path.join(' / ') || item.category_path?.join(' / ') || '待分类' }}</dd></div><div><dt>置信度</dt><dd>{{ item.confidence ?? '未提供' }}</dd></div>
         </dl><el-alert v-if="item.held" :title="`待核实：${item.issues?.join('；') || '请核对原文疑点'}`" type="warning" :closable="false" /><div v-for="(entry, index) in item.evidence || []" :key="index" class="client-evidence">
           <p>{{ entry.quote }}</p><small>{{ entry.section_path?.join(' / ') }}{{ entry.page_number ? ` · 第${entry.page_number}页` : '' }}</small>
-        </div><div class="client-actions">
+        </div><div v-if="inlineCandidate?.id === item.id" class="client-actions">
+          <el-button :disabled="busy" @click="inlineCandidate = undefined">
+            取消
+          </el-button><el-button type="primary" :loading="busy" @click="saveCandidateContent">
+            {{ !item.published && inlineDecision(item) ? '保存并确认' : '保存修改' }}
+          </el-button>
+        </div><div v-else class="client-actions">
           <el-button v-if="known && knownCandidate(item) && doc.state === 'review' && !running && !doc.restart_id && mayReview(item) && !item.published && (!uploadFlow || (!item.decision?.discarded && confirmationOptions(item).length)) && (!item.held || item.category_only)" :disabled="busy" type="primary" @click="openReview(item)">
             {{ uploadFlow ? '确认' : '审核 / 流转' }}
-          </el-button><el-button v-if="uploadFlow && known && knownCandidate(item) && doc.state === 'review' && !running && !doc.restart_id && mayReview(item) && !item.published && decisions(item).some(option => option.value === (item.decision?.discarded ? 'restore' : 'discard'))" :disabled="busy" @click="openReview(item, item.decision?.discarded ? 'restore' : 'discard')">
+          </el-button><el-button v-if="uploadFlow && known && knownCandidate(item) && doc.state === 'review' && !running && !doc.restart_id && mayReview(item) && !item.published && decisions(item).some(option => option.value === (item.decision?.discarded ? 'restore' : 'discard'))" :disabled="busy" @click="discardOrRestore(item)">
             {{ item.decision?.discarded ? '撤销' : '丢弃' }}
-          </el-button><el-button v-if="known && knownCandidate(item) && !running && !doc.restart_id && mayRevise(item) && !item.decision?.discarded && (!item.correction || ['rejected', 'published'].includes(item.correction.status)) && ['review', 'published'].includes(doc.state)" :disabled="busy" @click="openRevision(item)">
+          </el-button><el-button v-if="known && knownCandidate(item) && !running && !doc.restart_id && mayRevise(item) && !item.decision?.discarded && (!item.correction || ['rejected', 'published'].includes(item.correction.status)) && ['review', 'published'].includes(doc.state)" :disabled="busy" @click="beginCandidateEdit(item)">
             {{ item.published ? '申请更正' : uploadFlow ? '修改' : '修订候选' }}
           </el-button>
         </div><div v-if="item.correction" class="client-evidence">

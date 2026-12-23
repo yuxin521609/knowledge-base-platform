@@ -267,7 +267,7 @@ export function reviewCandidate(id: string, body: {
 }) {
   return json<Decision>(`${docPath(id)}/review`, body)
 }
-export function batchReviewCandidates(id: string, items: NonNullable<DocumentRecord["bulk_items"]>) {
+export function batchReviewCandidates(id: string, items: (NonNullable<DocumentRecord["bulk_items"]>[number] & { revision?: Omit<Revision, "candidate" | "version"> })[]) {
   return json<{ success_count: number, failure_count: number }>(`${docPath(id)}/batch-review`, { items }, 262144)
 }
 export const reviseCandidate = (id: string, body: Revision) => json<DocumentRecord>(`${docPath(id)}/revise`, body, 262144)

@@ -37,7 +37,6 @@ const directExtract = clientMode && fromDocument && (route.query.mode === "extra
 const fromNew = route.query.from === "new"
 const fromTodo = route.query.from === "todos"
 const fromManual = route.query.from === "manual"
-const fromUnits = route.query.from === "units"
 const backendDocument = ref<DocumentRecord>()
 const extractionStages = ["上传文档", "解析原文并生成候选知识"]
 
@@ -59,10 +58,10 @@ if (clientMode) {
     }).catch(error => ElMessage.error(errorText(error)))
   }
 }
-const backLabel = fromNew ? "返回选择方式" : fromTodo ? "返回待办" : fromManual || fromUnits ? "返回知识列表" : "返回文档库"
+const backLabel = fromNew ? "返回选择方式" : fromTodo ? "返回待办" : fromManual ? "返回知识列表" : "返回文档库"
 
 function goBack() {
-  return router.push({ path: "/knowledge-base", query: { tab: fromNew || fromManual || fromUnits ? "units" : fromTodo ? "todos" : "documents" } })
+  return router.push({ path: "/knowledge-base", query: { tab: fromNew || fromManual ? "units" : fromTodo ? "todos" : "documents" } })
 }
 
 const confirmedCount = computed(() => doc.value?.candidates.filter(item => item.status === "confirmed").length || 0)
@@ -242,7 +241,7 @@ async function finish() {
     </div>
 
     <section v-if="clientMode && ((step === 2 && (doc || route.query.documentId)) || (step === 1 && doc && route.query.documentId))" v-show="step === 2" class="flow-card">
-      <DocumentReview :id="doc?.id || String(route.query.documentId)" :library="clientLibrary" :upload-flow="!fromTodo" :revision-candidate-id="fromUnits && typeof route.query.candidateId === 'string' ? route.query.candidateId : undefined" @finished="goBack" @loaded="state => { if (step === 1 && state !== 'extracting') step = 2 }" />
+      <DocumentReview :id="doc?.id || String(route.query.documentId)" :library="clientLibrary" :upload-flow="!fromTodo" @finished="goBack" @loaded="state => { if (step === 1 && state !== 'extracting') step = 2 }" />
     </section>
     <section v-if="step === 0" class="flow-card">
       <div v-if="doc" class="document-summary">

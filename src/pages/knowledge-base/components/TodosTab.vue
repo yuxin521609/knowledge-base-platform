@@ -19,12 +19,27 @@ const { items: todos, total, currentPage, loading, loadPage, refresh } = useInfi
   return data
 })
 // 标签类待办当前不展示，统一在列表层过滤，mock 与接口模式行为一致。
-const clientActions = new Set(["recognize", "revise-return", "publish", "approve-sharing", "reject-sharing", "approve-province", "submit-province", "certify", "confirm-city", "request-expert", "reject-draft", "discard-city"])
+const candidateActions = ["recognize", "approve-province", "submit-province", "certify", "confirm-city", "request-expert", "reject-draft"]
+function candidateTodoActions(todo: TodoItem): readonly string[] {
+  switch (todo.status) {
+    case "待认可": return ["recognize", "reject-draft"]
+    case "待地市确认": return ["confirm-city", "discard-city"]
+    case "待提交省级": return ["submit-province"]
+    case "地市提交":
+    case "省公司提交":
+    case "待省审核": return ["approve-province", "request-expert", "reject-draft"]
+    case "待认证":
+    case "待专家认证": return ["certify", "reject-draft"]
+    case "退回修改":
+    case "退回待修改": return ["revise-return"]
+    default: return candidateActions
+  }
+}
 const visibleTodos = computed<TodoItem[]>(() => todos.value.filter(todo => todo.category !== "标签").map((todo) => {
   if (!clientMode) return todo
   const category = todo.category
   const actions = todo.actions.filter((action) => {
-    if (category === "candidate") return clientActions.has(action) && !["publish", "approve-sharing", "reject-sharing"].includes(action)
+    if (category === "candidate") return candidateTodoActions(todo).includes(action)
     if (category === "sharing" || category === "共享申请") return ["approve-sharing", "reject-sharing"].includes(action)
     return category === "publish" && action === "publish"
   })
@@ -95,7 +110,9 @@ async function loadMergeTargets(page: number) {
 // 待办由知识审核、授权、问答补充、标签和总部申请等业务汇总。
 const todoLabels: Record<string, string> = {
   "confirm-city": "确认",
-  "revise-return": "去修改",
+  "revise-return": "修改并重新提交",
+  "submit-province": "提交省级",
+  "request-expert": "提交专家认证",
   "approve-province": "通过入库",
   "approve-province-expert": "提交专家认证",
   "recognize": "认可",
@@ -104,8 +121,8 @@ const todoLabels: Record<string, string> = {
   "accept-expert": "认可专家认证",
   "return-expert": "退回专家修改",
   "publish": "通过入库",
-  "approve-sharing": "通过共享申请",
-  "reject-sharing": "退回共享申请",
+  "approve-sharing": "通过入库",
+  "reject-sharing": "退回，保留本省",
   "trial": "先在 2 个同类省试用",
   "reject-share": "退回，保留本省",
   "grant-access": "同意授权",
@@ -123,7 +140,16 @@ const todoLabels: Record<string, string> = {
   "approve-type": "配置模板后上线",
   "reject-type": "归入现有类型"
 }
-const actionName = (action: string, todo?: TodoItem) => todo?.actionLabels?.[action] || (action === "revise-return" ? "修改" : todoLabels[action] || actionLabels[action as UnitAction])
+function actionName(action: string, todo?: TodoItem) {
+  if (action === "reject-draft") {
+    if (todo?.status === "待认可") return "退回修改"
+    if (todo?.actions.some(action => action === "certify")) return "提修改意见"
+    return "退回"
+  }
+  return todoLabels[action] || todo?.actionLabels?.[action] || actionLabels[action as UnitAction]
+}
+
+const holdRevision = () => ElMessage.info("已保留，可稍后修改并重新提交")
 const holdCity = () => ElMessage.info("已保留在本市，可随时提交")
 
 // 原型按处理阶段标注知识待办，接口仍沿用统一的"知识审核"分类。
@@ -195,7 +221,7 @@ function todoMetaTags(todo: TodoItem) {
 }
 
 // 原型将辅助和退回操作排在左侧，主要确认操作排在最右侧。
-const primaryActions = ["approve-province", "recognize", "confirm-tag", "grant-access", "grant-document-access", "publish", "approve-sharing", "certify", "submit-reply", "confirm-supplement", "complete-supplement", "approve-tag", "approve-type", "accept-expert", "confirm-city", "submit-province"]
+const primaryActions = ["revise-return", "approve-province", "recognize", "confirm-tag", "grant-access", "grant-document-access", "publish", "approve-sharing", "certify", "submit-reply", "confirm-supplement", "complete-supplement", "approve-tag", "approve-type", "accept-expert", "confirm-city", "submit-province"]
 const rejectActions = ["discard-city", "reject-city", "reject-draft", "reject-expert", "return-expert", "reject-share", "reject-sharing", "deny-access", "deny-document-access"]
 function secondaryActions(todo: TodoItem) {
   return todo.actions.filter(action => !primaryActions.includes(action)).sort((left, right) => Number(rejectActions.includes(right)) - Number(rejectActions.includes(left)))
@@ -428,6 +454,9 @@ watch(todos, items => items.forEach((item) => {
         <div class="td-acts todo-actions">
           <el-button v-if="todo.actions.some((action: string) => action === 'submit-province')" class="kb-list-action kb-list-action--secondary" size="small" @click="holdCity">
             暂不提交
+          </el-button>
+          <el-button v-if="clientMode && todo.actions.some(action => action === 'revise-return')" class="kb-list-action kb-list-action--secondary" size="small" @click="holdRevision">
+            稍后修改
           </el-button>
           <el-button v-for="action in secondaryActions(todo)" :key="action" size="small" class="kb-list-action" :class="rejectActions.includes(action) ? 'kb-list-action--danger' : 'kb-list-action--secondary'" @click="handle(todo, action)">
             {{ actionName(action, todo) }}

@@ -1,11 +1,14 @@
 <script lang="ts" setup>
 import type { PageFilters } from "../client/api"
+import type { Candidate } from "../client/types"
 import type { RoleCode, UnitAction, UnitFilterOptions, UnitTypeCode, UnitView } from "../types"
 import { ChatDotRound, Connection, DataAnalysis, Document, Grid, Operation, Share } from "@element-plus/icons-vue"
 import { useRouter } from "vue-router"
 import { clientMode, getKnowledgeUnit, getKnowledgeUnits, getPageFilters, getUnitFilterOptions, runKnowledgeAction } from "../api"
+import { getDocument as getClientDocument, reviseCandidate } from "../client/api"
 import { hostIdentity } from "../client/display"
 import { errorText } from "../client/http"
+import { candidateRevision } from "../client/review"
 import { confirmAction } from "../confirm"
 import { actionLabels, qualityLabel } from "../constants"
 import { flowSteps } from "../flow"
@@ -40,6 +43,8 @@ const expandedId = ref("")
 const openLogId = ref("")
 const editingId = ref("")
 const editDraft = ref("")
+const revisionCandidate = ref<Candidate>()
+const revisionBusy = ref(false)
 const shareId = ref("")
 const shareDialog = ref(false)
 const newDialog = ref(false)
@@ -211,12 +216,7 @@ function changePageSize(size: number) {
   void refresh()
 }
 function search() {
-  const value = keyword.value.trim()
-  if (!value) {
-    ElMessage.warning("请输入搜索关键词")
-    return
-  }
-  appliedSearch.value = { lib: lib.value, knowledgeStatus: knowledgeStatusFilter.value, knowledgeSource: knowledgeSourceFilter.value, keyword: value }
+  appliedSearch.value = { lib: lib.value, knowledgeStatus: knowledgeStatusFilter.value, knowledgeSource: knowledgeSourceFilter.value, keyword: keyword.value.trim() }
   void loadPage(1)
 }
 function resetFilters() {
@@ -232,9 +232,25 @@ function resetFilters() {
   if (!categoryChanged) void refresh()
 }
 
-function openRevision(unit: UnitView) {
-  if (!unit.revisionTarget) return
-  void router.push({ path: "/knowledge-base", query: { tab: "documents", flow: "upload", from: "units", ...unit.revisionTarget } })
+async function openRevision(unit: UnitView) {
+  if (!unit.revisionTarget || revisionBusy.value) return
+  const { documentId, candidateId } = unit.revisionTarget
+  revisionBusy.value = true
+  try {
+    const document = await getClientDocument(documentId)
+    const candidate = document.candidates?.find(item => item.id === candidateId)
+    if (!candidate?.version || candidate.decision?.discarded || (candidate.correction && !["published", "rejected"].includes(candidate.correction.status))) {
+      ElMessage.warning("当前知识无法修改，请刷新后重试")
+      return
+    }
+    revisionCandidate.value = candidate
+    editDraft.value = unit.content || candidate.object
+    editingId.value = unit.id
+  } catch (error) {
+    ElMessage.error(errorText(error))
+  } finally {
+    revisionBusy.value = false
+  }
 }
 
 const historyLabels: Record<string, string> = { recognize: "认可", approve_publish: "通过入库", confirm: "确认", approved: "通过", rejected: "退回", revise: "修改", publish: "发布", expert: "提交专家认证", discard: "丢弃" }
@@ -299,8 +315,26 @@ function canEditUnit(unit: UnitView) {
 }
 
 async function saveRevision(unit: UnitView) {
+  if (revisionBusy.value) return
   if (!editDraft.value.trim()) {
     ElMessage.warning("修改内容不能为空")
+    return
+  }
+  if (clientMode && unit.revisionTarget && revisionCandidate.value) {
+    revisionBusy.value = true
+    try {
+      if (!await confirmAction("保存并重新提交审核", unit.title)) return
+      await reviseCandidate(unit.revisionTarget.documentId, candidateRevision(revisionCandidate.value, editDraft.value.trim(), "修改知识内容"))
+      editingId.value = ""
+      revisionCandidate.value = undefined
+      ElMessage.success("已提交更正审核")
+      await refresh()
+      emit("changed")
+    } catch (error) {
+      ElMessage.error(errorText(error))
+    } finally {
+      revisionBusy.value = false
+    }
     return
   }
   const returnEdit = isReturnEdit(unit)
@@ -386,7 +420,7 @@ watch(() => props.selectedId, (id) => {
           <el-option label="全部知识来源" value="all" /><el-option v-for="item in sourceOptions" :key="item.code" :label="item.label" :value="item.code" />
         </el-select>
         <span class="kb-filter-spacer" />
-        <el-input v-model="keyword" clearable placeholder="搜索关键词" class="kb-filter-keyword" />
+        <el-input v-model="keyword" clearable placeholder="搜索关键词" class="kb-filter-keyword" @keyup.enter="search" />
         <div class="kb-filter-actions">
           <el-button type="primary" :loading="loading" @click="search">
             搜索
@@ -419,7 +453,7 @@ watch(() => props.selectedId, (id) => {
           </div>
           <div class="kb-umain">
             <template v-if="!unit.locked">
-              <el-input v-if="editingId === unit.id" v-model="editDraft" type="textarea" :rows="5" class="kb-uedit" />
+              <el-input v-if="editingId === unit.id" v-model="editDraft" type="textarea" :rows="5" class="kb-uedit" :disabled="revisionBusy" />
               <p v-else class="kb-ucontent">
                 {{ unit.content }}
               </p>
@@ -461,15 +495,15 @@ watch(() => props.selectedId, (id) => {
               被引用 <b>{{ unit.cites ?? 0 }}</b> 次
             </div>
             <template v-if="editingId === unit.id">
-              <el-button class="kb-list-action kb-list-action--primary" @click="saveRevision(unit)">
+              <el-button class="kb-list-action kb-list-action--primary" :loading="revisionBusy" @click="saveRevision(unit)">
                 {{ isReturnEdit(unit) ? '保存并确认' : '保存并重新提交审核' }}
               </el-button>
-              <el-button @click="editingId = ''">
+              <el-button :disabled="revisionBusy" @click="editingId = ''">
                 取消
               </el-button>
             </template>
             <template v-else>
-              <el-button v-if="clientMode && unit.revisionTarget" class="kb-list-action kb-list-action--secondary" @click="openRevision(unit)">
+              <el-button v-if="clientMode && unit.revisionTarget" class="kb-list-action kb-list-action--secondary" :loading="revisionBusy" @click="openRevision(unit)">
                 修改
               </el-button><el-button v-if="clientMode ? unit.canReview : hasReview(unit)" class="kb-list-action kb-list-action--secondary" @click="emit('openTodos')">
                 {{ clientMode ? '审核' : '去审核' }}
