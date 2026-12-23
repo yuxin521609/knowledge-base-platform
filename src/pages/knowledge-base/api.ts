@@ -554,10 +554,10 @@ export function getOperationExperts() {
         version: item.version
       } as PermissionUser & { version?: string })),
       organizations: response.organizations || [],
-      roles: response.roles || []
+      roles: (response.roles || []).map(role => typeof role === "string" ? { code: role, label: role } : role)
     }, message: "操作成功" }))
   }
-  return call<{ total: number, items: PermissionUser[], organizations: string[], roles: string[] }>(
+  return call<{ total: number, items: PermissionUser[], organizations: string[], roles: { code: string, label: string }[] }>(
     { url: "pages/operations", method: "get" },
     async () => ({ code: 0, data: { total: 0, items: [], organizations: [], roles: [] }, message: "操作成功" })
   )

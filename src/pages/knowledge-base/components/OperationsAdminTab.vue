@@ -6,7 +6,7 @@ const expertActionsAvailable = true
 type Expert = PermissionUser & { organization?: string, version?: string }
 const experts = ref<Expert[]>([])
 const organizations = ref<string[]>([])
-const roles = ref<string[]>([])
+const roles = ref<{ code: string, label: string }[]>([])
 const loading = ref(false)
 const expertDialog = ref<"add" | "edit" | "import">()
 const editingExpert = ref<Pick<Expert, "name" | "organization" | "role">>()
@@ -19,7 +19,7 @@ async function loadExperts() {
     const result = (await getOperationExperts()).data
     experts.value = result.items.map(item => ({ ...item, organization: item.org }))
     organizations.value = result.organizations
-    roles.value = result.roles
+    roles.value = result.roles.map(role => typeof role === "string" ? { code: role, label: role } : role)
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "加载专家名册失败")
   } finally {
@@ -34,7 +34,7 @@ function openExpertDialog(mode: "add" | "edit", expert?: Pick<Expert, "name" | "
   expertForm.name = expert?.name || ""
   expertForm.organization = expert?.organization || organizations.value[0] || ""
   expertForm.org = expertForm.organization
-  expertForm.role = expert?.role || roles.value[0] || "expert"
+  expertForm.role = expert?.role || roles.value[0]?.code || "expert"
   expertNote.value = ""
 }
 
@@ -105,7 +105,11 @@ async function removeExpert(name: string) {
       <el-table :data="experts" class="expert-table" min-height="280">
         <el-table-column prop="name" label="姓名" min-width="180" />
         <el-table-column prop="organization" label="所属组织" min-width="360" />
-        <el-table-column prop="role" label="角色" min-width="180" />
+        <el-table-column label="角色" min-width="180">
+          <template #default="{ row }">
+            {{ roles.find(item => item.code === row.role)?.label || row.role || "—" }}
+          </template>
+        </el-table-column>
         <el-table-column label="操作" min-width="180">
           <template #default="{ row }">
             <template v-if="expertActionsAvailable">
@@ -143,7 +147,7 @@ async function removeExpert(name: string) {
         </el-form-item>
         <el-form-item label="角色">
           <el-select v-model="expertForm.role" style="width: 100%">
-            <el-option v-for="item in roles" :key="item" :label="item" :value="item" />
+            <el-option v-for="item in roles" :key="item.code" :label="item.label" :value="item.code" />
           </el-select>
         </el-form-item>
         <el-form-item :label="expertDialog === 'edit' ? '变更原因' : '备注'">

@@ -208,7 +208,7 @@ export function getOperationsPage() {
     total: number
     items: Record<string, unknown>[]
     organizations?: string[]
-    roles?: string[]
+    roles?: (string | { code: string, label: string })[]
     default_role?: string
     available_actions?: string[]
     me?: Record<string, unknown>
