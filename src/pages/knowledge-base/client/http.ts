@@ -1,4 +1,4 @@
-import type { AxiosRequestConfig, AxiosResponse } from "axios"
+import type { AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from "axios"
 import axios from "axios"
 import { getHostSession } from "@/auth/session"
 
@@ -7,24 +7,27 @@ const baseURL = (import.meta.env.VITE_CLIENT_KNOWLEDGE_BASE || apiPrefix).replac
 const debugToken = import.meta.env.DEV ? import.meta.env.VITE_CLIENT_DEBUG_TOKEN?.trim().replace(/^Bearer\s+/i, "") : undefined
 const workflowToken = import.meta.env.DEV ? import.meta.env.VITE_CLIENT_DEBUG_WORKFLOW_TOKEN?.trim().replace(/^Bearer\s+/i, "") : undefined
 const client = axios.create({ baseURL, timeout: 30000, withCredentials: true })
-client.interceptors.request.use((config) => {
-  const workflow = /^\/(?:library|categories|taxonomy|pages(?:\/|$)|documents|manual-form|sharing|cards|duplicates|collaboration|feedback|qa-pairs|experts|achievements|operations)(?:[/?]|$)/.test(config.url || "")
+export function applyKnowledgeHeaders(config: InternalAxiosRequestConfig) {
+  const workflow = /^\/(?:library|categories|taxonomy|pages(?:\/|$)|documents|manual-form|sharing|cards|duplicates|collaboration|feedback|qa-pairs|experts|achievements|operations)(?:[/?]|$)/.test(`/${(config.url || "").replace(/^\//, "")}`)
   const token = workflow ? workflowToken || debugToken : debugToken
   if (token) config.headers.set("Authorization", `Bearer ${token}`)
   const session = getHostSession()
   const encodeHeader = (value: unknown) => typeof value === "string" && value ? encodeURIComponent(value) : undefined
-  const role = session?.role === "fj" || session?.role === "md" ? "province" : session?.role === "qz" || session?.role === "cf" ? "city" : session?.role
+  const role: string | undefined = session?.role === "fj" || session?.role === "md" ? "province" : session?.role === "qz" || session?.role === "cf" ? "city" : session?.role === "ex" ? "expert" : session?.role
+  for (const name of ["Role", "Actor", "Identity", "Province", "City", "Library"]) config.headers.delete(`X-Knowledge-${name}`)
   if (role) config.headers.set("X-Knowledge-Role", role)
   const actor = encodeHeader(session?.userName ?? session?.username)
   const identity = encodeHeader(session?.userId ?? session?.id)
   const province = encodeHeader(session?.provinceName)
   const city = encodeHeader(session?.cityName)
   if (actor) config.headers.set("X-Knowledge-Actor", actor)
-  if (identity) config.headers.set("X-Knowledge-Identity", identity)
-  if (province) config.headers.set("X-Knowledge-Province", province)
-  if (city) config.headers.set("X-Knowledge-City", city)
+  if (role === "expert" && identity) config.headers.set("X-Knowledge-Identity", identity)
+  if (["province", "city", "expert"].includes(String(role)) && province) config.headers.set("X-Knowledge-Province", province)
+  if (role === "city" && city) config.headers.set("X-Knowledge-City", city)
+  if (role === "hq") config.headers.set("X-Knowledge-Library", encodeHeader(session?.library) || "hq")
   return config
-})
+}
+client.interceptors.request.use(applyKnowledgeHeaders)
 export class ClientApiError extends Error {
   constructor(message: string, public status?: number, public code?: string, public requestId?: string) {
     super(message)

@@ -1,12 +1,14 @@
 import type { AxiosRequestConfig } from "axios"
 import axios from "axios"
 import { getAuthToken, getBackendSession, getHostSession } from "@/auth/session"
+import { applyKnowledgeHeaders } from "@/pages/knowledge-base/client/http"
 
 // 所有业务接口共用一个 Axios 实例，地址由环境变量控制。
 const client = axios.create({ baseURL: import.meta.env.VITE_BASE_URL, timeout: 10000 })
 
 // 请求发送前注入宿主会话或独立演示登录产生的 Bearer Token。
 client.interceptors.request.use((config) => {
+  if (import.meta.env.VITE_CLIENT_KNOWLEDGE_BASE) return applyKnowledgeHeaders(config)
   const token = getAuthToken()
   if (token) config.headers.set("Authorization", `Bearer ${token}`)
   const session = getHostSession() || getBackendSession()?.user
