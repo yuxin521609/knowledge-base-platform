@@ -1,17 +1,15 @@
 <script lang="ts" setup>
+import type { PageFilters } from "../client/api"
 import type { RoleCode, UnitAction, UnitFilterOptions, UnitTypeCode, UnitView } from "../types"
 import { ChatDotRound, Connection, DataAnalysis, Document, Grid, Operation, Share } from "@element-plus/icons-vue"
 import { useRouter } from "vue-router"
-import { clientMode, getKnowledgeUnit, getKnowledgeUnits, getUnitFilterOptions, runKnowledgeAction } from "../api"
-import { candidateView } from "../client/adapter"
-import CandidateReviewActions from "../client/CandidateReviewActions.vue"
+import { clientMode, getKnowledgeUnit, getKnowledgeUnits, getPageFilters, getUnitFilterOptions, runKnowledgeAction } from "../api"
 import { hostIdentity } from "../client/display"
 import { errorText } from "../client/http"
-import { useKnowledgeReview } from "../client/useKnowledgeReview"
 import { confirmAction } from "../confirm"
 import { actionLabels, qualityLabel } from "../constants"
 import { flowSteps } from "../flow"
-import { knowledgeSource, knowledgeSources, knowledgeStatus, knowledgeStatuses, knowledgeSubtype, scopeFields, storedAt, typeNames } from "../presentation"
+import { displayStorageTime, knowledgeSource, knowledgeSources, knowledgeStatus, knowledgeStatuses, knowledgeSubtype, scopeFields, storedAt, typeNames } from "../presentation"
 import { getOwnRegion } from "../role"
 
 const props = defineProps<{ role: RoleCode, selectedId?: string, shareRequested?: boolean }>()
@@ -22,22 +20,22 @@ const loading = ref(false)
 const queryError = ref("")
 const listHost = ref<HTMLElement>()
 const units = ref<UnitView[]>([])
-const reviews = useKnowledgeReview(clientMode)
-const candidateUnits = computed(() => reviews.documents.value.flatMap(doc => (doc.candidates || []).filter(item => !item.published).map(item => candidateView(doc, item))))
-const visibleUnits = computed(() => clientMode ? [...candidateUnits.value.filter(unit => !appliedKeyword.value || `${unit.title} ${unit.content} ${unit.src} ${unit.by}`.includes(appliedKeyword.value)), ...units.value] : units.value)
+const visibleUnits = computed(() => units.value)
 const total = ref(0)
+const backendFilters = ref<PageFilters>({})
+const overviewTotal = ref<number>()
 const counts = ref<Partial<Record<UnitTypeCode, number>>>({})
 const currentPage = ref(1)
 const filterOptions = ref<UnitFilterOptions>({ unitType: [], libraryScope: [], qualityLevel: [], unitSource: [], unitStage: [] })
 const enumsError = ref(false)
 const type = ref("all")
-const lib = ref<"all" | "pub" | "mine" | "other">("all")
+const lib = ref("all")
 const level = ref("all")
 const source = ref("all")
 const knowledgeStatusFilter = ref("all")
 const knowledgeSourceFilter = ref("all")
 const keyword = ref("")
-const appliedKeyword = ref("")
+const appliedSearch = ref({ lib: "all", knowledgeStatus: "all", knowledgeSource: "all", keyword: "" })
 const expandedId = ref("")
 const openLogId = ref("")
 const editingId = ref("")
@@ -50,7 +48,8 @@ const detailUnit = ref<UnitView>()
 const shareTitle = computed(() => units.value.find(unit => unit.id === shareId.value)?.title || "")
 const shareScope = ref("全网")
 const shareProvinces = ref<string[]>([])
-const provinces = ["北京", "天津", "河北", "山西", "辽宁", "吉林", "黑龙江", "上海", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南", "广东", "广西", "海南", "重庆", "四川", "贵州", "云南", "陕西", "甘肃", "新疆", "蒙东"]
+const localProvinces = ["北京", "天津", "河北", "山西", "辽宁", "吉林", "黑龙江", "上海", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南", "广东", "广西", "海南", "重庆", "四川", "贵州", "云南", "陕西", "甘肃", "新疆", "蒙东"]
+const provinces = computed(() => clientMode ? (backendFilters.value.regions || []).filter(region => region !== "全网") : localProvinces)
 const desensitized = ref(true)
 const keepLocal = ref(true)
 
@@ -60,30 +59,45 @@ async function openManualEntry() {
 }
 // 列表按页请求，每页只获取 10 条。
 const pageSize = ref(10)
-const countOf = (code: string) => clientMode ? "—" : code === "all" ? Object.values(counts.value).reduce((sum, count) => sum + (count || 0), 0) : counts.value[code as UnitTypeCode] || 0
+const countOf = (code: string) => code === "all" ? (overviewTotal.value ?? (clientMode ? "—" : Object.values(counts.value).reduce((sum, count) => sum + (count || 0), 0))) : (counts.value[categoryCounts[code] || code as UnitTypeCode] ?? (clientMode ? "—" : 0))
 // 审核类动作在卡片审核区展示，其余可执行动作在操作区展示。
 const reviewActions: UnitAction[] = ["approve-province", "approve-province-expert", "reject-city", "certify", "reject-expert", "accept-expert", "return-expert", "publish", "trial", "reject-share"]
 const cardActions = (unit: UnitView) => unit.actions.filter(action => action !== "cite" && !reviewActions.includes(action) && !["request-access", "discard-city", "reject-draft", "verify", "revise-return"].includes(action))
 const primaryAction = (unit: UnitView) => cardActions(unit).find(action => action !== "cite")
 const hasReview = (unit: UnitView) => unit.actions.some(action => reviewActions.includes(action))
 const ownLibrary = computed(() => clientMode ? hostIdentity().province : getOwnRegion()?.provinceName || ({ fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" })[props.role])
-const libraryOptions = [{ value: "all", label: "全部库房" }, { value: "pub", label: "通用库" }, { value: "mine", label: "本省库" }]
-const overviewItems = computed(() => [
-  { code: "all", label: "全部", icon: Grid },
-  ...filterOptions.value.unitType.filter(item => item.code !== "all").map(item => ({ code: item.code, label: typeNames[item.storedValue as keyof typeof typeNames] || item.label, icon: ({ fact: Document, mechanism: Connection, method: DataAnalysis, process: Share, case: Operation, qa: ChatDotRound } as Record<string, typeof Grid>)[item.code] || Document })).sort((a, b) => ["事实知识", "方法知识", "流程知识", "推理知识", "案例与经验", "常见问答"].indexOf(a.label) - ["事实知识", "方法知识", "流程知识", "推理知识", "案例与经验", "常见问答"].indexOf(b.label))
+const libraryOptions = computed(() => [
+  { value: "all", label: "全部库房" },
+  ...(clientMode ? (backendFilters.value.visible_libraries || []).map(item => ({ value: item.scope, label: item.label })) : [{ value: "pub", label: "通用库" }, { value: "mine", label: "本省库" }])
 ])
-getUnitFilterOptions().then(({ data }) => {
-  filterOptions.value = data
-}).catch((error) => {
-  enumsError.value = true
-  ElMessage.error((error as Error).message)
-})
+const statusOptions = computed(() => clientMode ? backendFilters.value.review_levels || [] : knowledgeStatuses.map(label => ({ code: label, label })))
+const sourceOptions = computed(() => clientMode ? backendFilters.value.origins || [] : knowledgeSources.map(label => ({ code: label, label })))
+const categoryIcons: Record<string, typeof Grid> = { F: Document, M: DataAnalysis, P: Share, I: Connection, C: Operation, QA: ChatDotRound }
+const categoryCounts: Record<string, UnitTypeCode> = { F: "fact", M: "method", P: "process", I: "mechanism", C: "case", QA: "qa" }
+const overviewItems = computed(() => clientMode
+  ? [{ code: "all", label: "全部", icon: Grid }, ...(backendFilters.value.categories || []).filter(item => item.code !== "all").map(item => ({ ...item, icon: categoryIcons[item.code] || Document }))]
+  : [
+      { code: "all", label: "全部", icon: Grid },
+      ...filterOptions.value.unitType.filter(item => item.code !== "all").map(item => ({ code: item.code, label: typeNames[item.storedValue as keyof typeof typeNames] || item.label, icon: ({ fact: Document, mechanism: Connection, method: DataAnalysis, process: Share, case: Operation, qa: ChatDotRound } as Record<string, typeof Grid>)[item.code] || Document })).sort((a, b) => ["事实知识", "方法知识", "流程知识", "推理知识", "案例与经验", "常见问答"].indexOf(a.label) - ["事实知识", "方法知识", "流程知识", "推理知识", "案例与经验", "常见问答"].indexOf(b.label))
+    ])
+if (!clientMode) {
+  getUnitFilterOptions().then(({ data }) => {
+    filterOptions.value = data
+  }).catch((error) => {
+    enumsError.value = true
+    ElMessage.error((error as Error).message)
+  })
+}
 let requestId = 0
+let loadedOverviewKey = ""
+let fallbackFiltersRequested = false
 
 function libraryName(unit: UnitView) {
-  if (unit.stage === "c0") return `${unit.city}市 · 地市内`
-  if (unit.stage === "c1") return `${unit.city}市 · 待${unit.lib}省审核`
+  if (clientMode) return unit.lib || "—"
+  if (unit.city && unit.stage === "c0") return `${unit.city}市 · 地市内`
+  if (unit.city && unit.stage === "c1") return `${unit.city}市 · 待${unit.lib}省审核`
   if (unit.lib === "通用库") return `通用库${unit.origin ? `（源自${unit.origin}）` : ""}`
+  if (!unit.lib || unit.lib === "—") return "—"
   return `${unit.lib}库${unit.lib === ownLibrary.value ? "（本省）" : ""}`
 }
 
@@ -128,10 +142,12 @@ async function revealSelected(id?: string) {
 }
 
 function filters(page: number) {
-  return { role: props.role, type: type.value, lib: lib.value, level: level.value, source: source.value, knowledgeStatus: knowledgeStatusFilter.value, knowledgeSource: knowledgeSourceFilter.value, keyword: appliedKeyword.value, page, pageSize: pageSize.value }
+  return { role: props.role, type: type.value, level: level.value, source: source.value, ...appliedSearch.value, page, pageSize: pageSize.value }
 }
 
-async function loadPage(pageNumber = 1, explicitSearch = false) {
+async function loadPage(pageNumber = 1, reloadOverview = false) {
+  const query = filters(pageNumber)
+  const overviewKey = JSON.stringify([query.role, query.lib, query.knowledgeStatus, query.knowledgeSource, query.keyword])
   // 每次仅请求当前页；请求序号避免切换筛选时旧响应覆盖新列表。
   const current = ++requestId
   units.value = []
@@ -139,19 +155,41 @@ async function loadPage(pageNumber = 1, explicitSearch = false) {
   openLogId.value = ""
   queryError.value = ""
   if (listHost.value) listHost.value.scrollTop = 0
-  if (clientMode && !appliedKeyword.value && !explicitSearch) {
-    total.value = 0
-    currentPage.value = 1
-    loading.value = false
-    return
-  }
+
   loading.value = true
   try {
-    const page = (await getKnowledgeUnits(filters(pageNumber))).data
+    const page = (await getKnowledgeUnits(query)).data
     if (current !== requestId) return
     units.value = page.items
     total.value = page.total
-    counts.value = page.counts
+    if (!clientMode || query.type === "all") {
+      counts.value = page.counts
+      overviewTotal.value = clientMode ? page.total : page.overviewTotal
+      loadedOverviewKey = overviewKey
+    } else if (reloadOverview || overviewKey !== loadedOverviewKey) {
+      if (overviewKey !== loadedOverviewKey) {
+        overviewTotal.value = undefined
+        counts.value = {}
+      }
+      getKnowledgeUnits({ ...query, type: "all", page: 1, pageSize: 1 }).then(({ data }) => {
+        if (current !== requestId) return
+        counts.value = data.counts
+        overviewTotal.value = data.total
+        loadedOverviewKey = overviewKey
+      }).catch((error) => {
+        if (current === requestId) ElMessage.error(errorText(error))
+      })
+    }
+    if (page.filters) backendFilters.value = { ...backendFilters.value, ...page.filters }
+    if (clientMode && !fallbackFiltersRequested && (!backendFilters.value.categories || !backendFilters.value.review_levels || !backendFilters.value.origins || !backendFilters.value.visible_libraries)) {
+      fallbackFiltersRequested = true
+      getPageFilters().then((options) => {
+        backendFilters.value = { ...options, ...backendFilters.value }
+      }).catch((error) => {
+        fallbackFiltersRequested = false
+        ElMessage.error(errorText(error))
+      })
+    }
     currentPage.value = page.page
     if (props.selectedId) await revealSelected(props.selectedId)
   } catch (error) {
@@ -165,7 +203,6 @@ async function loadPage(pageNumber = 1, explicitSearch = false) {
 }
 
 function refresh() {
-  void reviews.load()
   return loadPage(1)
 }
 function changePageSize(size: number) {
@@ -174,12 +211,16 @@ function changePageSize(size: number) {
   void refresh()
 }
 function search() {
-  appliedKeyword.value = keyword.value.trim()
-  void reviews.load()
-  void loadPage(1, true)
+  const value = keyword.value.trim()
+  if (!value) {
+    ElMessage.warning("请输入搜索关键词")
+    return
+  }
+  appliedSearch.value = { lib: lib.value, knowledgeStatus: knowledgeStatusFilter.value, knowledgeSource: knowledgeSourceFilter.value, keyword: value }
+  void loadPage(1)
 }
 function resetFilters() {
-  const resetType = type.value !== "all"
+  const categoryChanged = type.value !== "all"
   type.value = "all"
   lib.value = "all"
   level.value = "all"
@@ -187,8 +228,21 @@ function resetFilters() {
   knowledgeStatusFilter.value = "all"
   knowledgeSourceFilter.value = "all"
   keyword.value = ""
-  appliedKeyword.value = ""
-  if (!resetType) void refresh()
+  appliedSearch.value = { lib: "all", knowledgeStatus: "all", knowledgeSource: "all", keyword: "" }
+  if (!categoryChanged) void refresh()
+}
+
+function openRevision(unit: UnitView) {
+  if (!unit.revisionTarget) return
+  void router.push({ path: "/knowledge-base", query: { tab: "documents", flow: "upload", from: "units", ...unit.revisionTarget } })
+}
+
+const historyLabels: Record<string, string> = { recognize: "认可", approve_publish: "通过入库", confirm: "确认", approved: "通过", rejected: "退回", revise: "修改", publish: "发布", expert: "提交专家认证", discard: "丢弃" }
+
+function unitFlowSteps(unit: UnitView) {
+  if (!clientMode) return flowSteps(unit)
+  const nodes = unit.flowNodes || []
+  return nodes.map((node, index) => ({ ...node, last: index === nodes.length - 1 }))
 }
 
 function toggleLog(unit: UnitView) {
@@ -292,7 +346,7 @@ watch(() => props.selectedId, (id) => {
 
 <template>
   <!-- 筛选区、分页知识列表和共享范围选择由当前 Tab 自行维护。 -->
-  <div v-loading="loading || reviews.loading.value || (!filterOptions.unitType.length && !enumsError)" class="units-tab-layout">
+  <div v-loading="loading || (!clientMode && !filterOptions.unitType.length && !enumsError)" class="units-tab-layout">
     <div class="module-heading">
       <div><span class="heading-mark" /><h2>知识单元</h2></div><div class="heading-actions">
         <el-button type="primary" :disabled="role === 'ex'" @click="newDialog = true">
@@ -306,7 +360,7 @@ watch(() => props.selectedId, (id) => {
         <span class="t">知识概览</span>
       </div>
       <div class="kb-stats">
-        <button v-for="option in overviewItems" :key="option.code" type="button" class="typecard" :class="{ on: type === option.code }" :disabled="clientMode" :title="clientMode ? '后端暂无分类统计接口' : undefined" @click="type = option.code">
+        <button v-for="option in overviewItems" :key="option.code" type="button" class="typecard" :class="{ on: type === option.code }" @click="type = option.code">
           <span class="tc-icon"><el-icon><component :is="option.icon" /></el-icon></span>
           <span class="tc-meta"><span class="tc-label">{{ option.label }}</span><span class="tc-val"><b>{{ option.code === 'all' ? countOf('all') : countOf(option.code) }}</b><i>条</i></span></span>
         </button>
@@ -325,14 +379,14 @@ watch(() => props.selectedId, (id) => {
         </el-select>
         <span class="kb-fl">知识状态</span>
         <el-select v-model="knowledgeStatusFilter" class="kb-filter-select">
-          <el-option label="全部知识状态" value="all" /><el-option v-for="item in knowledgeStatuses" :key="item" :label="item" :value="item" />
+          <el-option label="全部知识状态" value="all" /><el-option v-for="item in statusOptions" :key="item.code" :label="item.label" :value="item.code" />
         </el-select>
         <span class="kb-fl">知识来源</span>
         <el-select v-model="knowledgeSourceFilter" class="kb-filter-select">
-          <el-option label="全部知识来源" value="all" /><el-option v-for="item in knowledgeSources" :key="item" :label="item" :value="item" />
+          <el-option label="全部知识来源" value="all" /><el-option v-for="item in sourceOptions" :key="item.code" :label="item.label" :value="item.code" />
         </el-select>
         <span class="kb-filter-spacer" />
-        <el-input v-model="keyword" clearable placeholder="搜索关键词" class="kb-filter-keyword" @keyup.enter="search" />
+        <el-input v-model="keyword" clearable placeholder="搜索关键词" class="kb-filter-keyword" />
         <div class="kb-filter-actions">
           <el-button type="primary" :loading="loading" @click="search">
             搜索
@@ -347,17 +401,14 @@ watch(() => props.selectedId, (id) => {
     <div class="kb-sec kb-sec--list">
       <div class="kb-sec-hd">
         <span class="t">知识列表</span>
-        <el-button v-if="clientMode" class="review-refresh" link :loading="reviews.loading.value" @click="reviews.load">
+        <el-button v-if="clientMode" class="review-refresh" link :loading="loading" @click="loadPage(1, true)">
           刷新审核状态
         </el-button>
       </div>
       <p v-if="queryError" role="alert" class="kb-query-error">
         {{ queryError }}
       </p>
-      <p v-if="clientMode && reviews.error.value" role="alert" class="kb-query-error">
-        审核材料读取失败：{{ reviews.error.value }}
-      </p>
-      <div v-if="visibleUnits.length && filterOptions.unitType.length" ref="listHost" class="kb-list">
+      <div v-if="visibleUnits.length" ref="listHost" class="kb-list">
         <article v-for="unit in visibleUnits" :key="unit.id" class="kb-unit" :data-id="unit.id">
           <span class="kb-ribbon" :style="ribbonStyle(unit)">{{ unit.client?.status || knowledgeStatus(unit) }}</span>
           <div class="kb-uhead">
@@ -407,7 +458,7 @@ watch(() => props.selectedId, (id) => {
           </div>
           <div class="kb-uacts">
             <div class="kb-ucites">
-              被引用 <b>{{ clientMode ? '—' : unit.cites }}</b> 次
+              被引用 <b>{{ unit.cites ?? 0 }}</b> 次
             </div>
             <template v-if="editingId === unit.id">
               <el-button class="kb-list-action kb-list-action--primary" @click="saveRevision(unit)">
@@ -417,10 +468,11 @@ watch(() => props.selectedId, (id) => {
                 取消
               </el-button>
             </template>
-            <CandidateReviewActions v-else-if="unit.client?.review" :document="unit.client.review.document" :candidate="unit.client.review.candidate" @refreshed="reviews.update" @changed="emit('changed')" />
             <template v-else>
-              <el-button v-if="!clientMode && hasReview(unit)" class="kb-list-action kb-list-action--secondary" @click="emit('openTodos')">
-                去审核
+              <el-button v-if="clientMode && unit.revisionTarget" class="kb-list-action kb-list-action--secondary" @click="openRevision(unit)">
+                修改
+              </el-button><el-button v-if="clientMode ? unit.canReview : hasReview(unit)" class="kb-list-action kb-list-action--secondary" @click="emit('openTodos')">
+                {{ clientMode ? '审核' : '去审核' }}
               </el-button>
               <el-button v-for="action in cardActions(unit)" :key="action" class="kb-list-action" :class="[action === primaryAction(unit) ? 'kb-list-action--primary' : 'kb-list-action--secondary']" @click="doAction(unit, action)">
                 {{ actionLabels[action] }}
@@ -444,29 +496,26 @@ watch(() => props.selectedId, (id) => {
           </div>
           <div class="kb-uflow">
             <span class="kb-uflow-label">流转</span>
-            <span v-if="clientMode" class="unit-flow-step">{{ unit.client?.status || '未提供' }}</span>
-            <template v-for="(step, index) in clientMode ? [] : flowSteps(unit)" :key="index">
+            <span v-if="clientMode && !unit.flowNodes?.length" class="unit-flow-step">{{ unit.client?.status || '未提供' }}</span>
+            <template v-for="(step, index) in unitFlowSteps(unit)" :key="index">
               <span class="unit-flow-step" :data-state="step.state">{{ step.label }}</span>
               <span v-if="!step.last" class="unit-flow-arrow">›</span>
             </template>
-            <el-button v-if="!unit.locked" :disabled="clientMode && !unit.client?.review" class="kb-log-toggle" link size="small" @click="toggleLog(unit)">
-              {{ clientMode && !unit.client?.review ? '流转记录（暂不可用）' : openLogId === unit.id ? '收起流转记录' : `流转记录（${unit.log.length}）` }}
+            <el-button v-if="!unit.locked" :disabled="clientMode && !unit.log.length" class="kb-log-toggle" link size="small" @click="toggleLog(unit)">
+              {{ clientMode && !unit.log.length ? '流转记录（暂无）' : openLogId === unit.id ? '收起流转记录' : `流转记录（${unit.log.length}）` }}
             </el-button>
           </div>
           <div v-if="openLogId === unit.id && !unit.locked" class="kb-uexpand unit-log">
             <div v-for="(entry, index) in unit.log" :key="index">
-              <span>{{ entry[0] }}</span><strong>{{ entry[1] }}</strong><span>{{ entry[2] }}</span><span>{{ entry[3] }}</span>
+              <span>{{ clientMode ? displayStorageTime(entry[0]) : entry[0] }}</span><strong>{{ entry[1] }}</strong><span>{{ historyLabels[entry[2]] || entry[2] }}</span><span>{{ entry[3] }}</span>
             </div>
           </div>
         </article>
       </div>
     </div>
-    <div v-if="clientMode" class="unit-pagination" style="font-size:12px;color:#8e99a8">
-      {{ units.length ? `本次返回 ${units.length} 条已发布检索结果，最多20条；` : '输入关键词搜索已发布知识；' }}未发布候选取自当前身份可见材料，可在列表直接审核；分类统计及全量分页暂无接口。
-    </div>
-    <el-pagination v-else class="unit-pagination" background :current-page="currentPage" :page-size="pageSize" :page-sizes="[10, 20, 50]" :total="total" layout="total, prev, pager, next, sizes, jumper" @current-change="loadPage" @size-change="changePageSize" />
+    <el-pagination class="unit-pagination" background :current-page="currentPage" :page-size="pageSize" :page-sizes="[10, 20, 50]" :total="total" layout="total, prev, pager, next, sizes, jumper" @current-change="loadPage" @size-change="changePageSize" />
     <el-empty v-if="enumsError" description="知识枚举加载失败" />
-    <el-empty v-else-if="!loading && !reviews.loading.value && !visibleUnits.length" :description="queryError || reviews.error.value ? '请求失败，请检查上方错误信息' : '当前筛选条件下暂无知识单元'" />
+    <el-empty v-else-if="!loading && !visibleUnits.length" :description="queryError ? '请求失败，请检查上方错误信息' : '当前筛选条件下暂无知识单元'" />
     <el-dialog v-model="shareDialog" class="share-dialog" title="申请全网共享" width="min(620px, calc(100vw - 32px))" align-center append-to-body :close-on-click-modal="false">
       <div class="share-dialog-body">
         <strong class="share-target">{{ shareTitle }}</strong>
@@ -554,6 +603,9 @@ watch(() => props.selectedId, (id) => {
           </div>
           <div class="kb-ufield">
             <span class="kb-ufk">入库时间</span><span class="kb-ufv">{{ storedAt(detailUnit) }}</span>
+          </div>
+          <div class="kb-ufield">
+            <span class="kb-ufk">被引用</span><span class="kb-ufv">{{ detailUnit.cites ?? 0 }} 次</span>
           </div>
         </div>
       </template>

@@ -42,6 +42,9 @@ export interface KnowledgeUnit {
 
 export interface UnitView extends KnowledgeUnit {
   client?: { status: string, source?: string, similarity?: number, revision?: number, citations?: import("./client/types").Citation[], review?: { document: import("./client/types").DocumentRecord, candidate: import("./client/types").Candidate } }
+  flowNodes?: { label: string, state: string }[]
+  revisionTarget?: { documentId: string, candidateId: string }
+  canReview?: boolean
   canAmend?: boolean
   flowStatus: string
   locked: boolean
@@ -51,7 +54,7 @@ export interface UnitView extends KnowledgeUnit {
 
 export interface UnitFilters {
   role: RoleCode
-  lib?: "all" | "pub" | "mine" | "other"
+  lib?: string
   type?: string
   level?: string
   source?: string
@@ -73,6 +76,8 @@ export interface UnitFilterOptions {
 export interface UnitPage {
   items: UnitView[]
   total: number
+  filters?: import("./client/api").PageFilters
+  overviewTotal?: number
   counts: Partial<Record<UnitTypeCode, number>>
   page: number
   pageSize: number
@@ -150,6 +155,7 @@ export interface Page<T> {
 
 export interface DocumentView extends KnowledgeDocument {
   client?: import("./client/types").DocumentRecord
+  statusLabel?: string
   locked: boolean
   canExtract: boolean
   hasFile?: boolean
@@ -220,11 +226,15 @@ export interface TodoItem {
   id: string
   title: string
   category: string
+  categoryLabel?: string
   sourceId: string
   candidateId?: string
   version?: string | number
   updated?: string
   rawActions?: string[]
+  reviewDecision?: "approve_publish"
+  shareProvinces?: string[]
+  actionLabels?: Record<string, string>
   actions: UnitAction[] | ("grant-access" | "deny-access" | "grant-document-access" | "deny-document-access" | "complete-supplement" | "confirm-supplement" | "confirm-tag" | "merge-tag" | "submit-reply" | "transfer-expert" | "approve-tag" | "keep-tag" | "approve-type" | "reject-type")[]
   status: string
   owner: string

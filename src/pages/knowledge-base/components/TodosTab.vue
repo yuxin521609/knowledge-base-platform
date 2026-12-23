@@ -1,5 +1,7 @@
 <script lang="ts" setup>
+import type { PageFilters } from "../client/api"
 import type { RoleCode, TodoItem, UnitAction } from "../types"
+import { useRouter } from "vue-router"
 import { clientMode, completeSupplement, confirmSupplement, decideDocumentAccess, getAvailableExperts, getOperationList, getTodos, handleAccess, handleExpertMention, manageTaxonomy, resolveTag, runTodoAction } from "../api"
 import { useInfinitePage } from "../composables/useInfinitePage"
 import { confirmAction } from "../confirm"
@@ -7,12 +9,27 @@ import { actionLabels, stageLabel } from "../constants"
 
 const props = defineProps<{ role: RoleCode }>()
 const emit = defineEmits<{ changed: [], openUnit: [id: string] }>()
+const router = useRouter()
 const listRoot = ref<HTMLElement>()
 const pageSize = ref(10)
-const { items: todos, total, currentPage, loading, loadPage, refresh } = useInfinitePage(listRoot, async page => (await getTodos(props.role, page, pageSize.value)).data)
+const backendFilters = ref<PageFilters>({})
+const { items: todos, total, currentPage, loading, loadPage, refresh } = useInfinitePage(listRoot, async (page) => {
+  const { data } = await getTodos(props.role, page, pageSize.value)
+  if ("filters" in data && data.filters) backendFilters.value = data.filters
+  return data
+})
 // 标签类待办当前不展示，统一在列表层过滤，mock 与接口模式行为一致。
-const clientActions = new Set(["publish", "approve-sharing", "reject-sharing", "approve-province", "confirm-city", "request-expert", "reject-draft", "discard-city"])
-const visibleTodos = computed<TodoItem[]>(() => todos.value.filter(todo => todo.category !== "标签").map(todo => clientMode ? { ...todo, actions: todo.actions.filter(action => clientActions.has(action as string)) } as TodoItem : todo))
+const clientActions = new Set(["recognize", "revise-return", "publish", "approve-sharing", "reject-sharing", "approve-province", "submit-province", "certify", "confirm-city", "request-expert", "reject-draft", "discard-city"])
+const visibleTodos = computed<TodoItem[]>(() => todos.value.filter(todo => todo.category !== "标签").map((todo) => {
+  if (!clientMode) return todo
+  const category = todo.category
+  const actions = todo.actions.filter((action) => {
+    if (category === "candidate") return clientActions.has(action) && !["publish", "approve-sharing", "reject-sharing"].includes(action)
+    if (category === "sharing" || category === "共享申请") return ["approve-sharing", "reject-sharing"].includes(action)
+    return category === "publish" && action === "publish"
+  })
+  return { ...todo, actions } as TodoItem
+}))
 function changePageSize(size: number) {
   pageSize.value = size
   currentPage.value = 1
@@ -54,7 +71,8 @@ function toggleExpert(name: string) {
 }
 const scopeMode = ref("全网")
 const chosenProvinces = ref<string[]>([])
-const provinces = ["北京", "天津", "河北", "山西", "辽宁", "吉林", "黑龙江", "上海", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南", "广东", "广西", "海南", "重庆", "四川", "贵州", "云南", "陕西", "甘肃", "新疆", "蒙东"]
+const localProvinces = ["北京", "天津", "河北", "山西", "辽宁", "吉林", "黑龙江", "上海", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南", "广东", "广西", "海南", "重庆", "四川", "贵州", "云南", "陕西", "甘肃", "新疆", "蒙东"]
+const provinces = computed(() => clientMode ? (backendFilters.value.regions || []).filter(region => region !== "全网") : localProvinces)
 const mergeTargets = ref<string[]>([])
 const mergeTarget = ref("")
 const mergeTargetPage = ref(1)
@@ -81,6 +99,7 @@ const todoLabels: Record<string, string> = {
   "approve-province": "通过入库",
   "approve-province-expert": "提交专家认证",
   "recognize": "认可",
+  "discard-city": "丢弃",
   "certify": "认证通过",
   "accept-expert": "认可专家认证",
   "return-expert": "退回专家修改",
@@ -104,11 +123,13 @@ const todoLabels: Record<string, string> = {
   "approve-type": "配置模板后上线",
   "reject-type": "归入现有类型"
 }
-const actionName = (action: string) => todoLabels[action] || actionLabels[action as UnitAction]
+const actionName = (action: string, todo?: TodoItem) => todo?.actionLabels?.[action] || (action === "revise-return" ? "修改" : todoLabels[action] || actionLabels[action as UnitAction])
 const holdCity = () => ElMessage.info("已保留在本市，可随时提交")
 
 // 原型按处理阶段标注知识待办，接口仍沿用统一的"知识审核"分类。
 function todoKind(todo: TodoItem) {
+  if (todo.categoryLabel) return todo.categoryLabel
+  if (todo.category === "candidate") return "知识审核"
   if (todo.category !== "知识审核") return todo.category
   const actions: readonly string[] = todo.actions
   if (actions.includes("approve-province")) return "地市提交"
@@ -183,7 +204,8 @@ function secondaryActions(todo: TodoItem) {
 async function handle(todo: TodoItem, action: string) {
   // 按待办动作分派到对应业务接口；需要补充信息的动作先打开选择或输入界面。
   if (action === "revise-return") {
-    emit("openUnit", todo.sourceId)
+    if (clientMode) await router.push({ path: "/knowledge-base", query: { tab: "documents", flow: "upload", documentId: todo.sourceId, from: "todos" } })
+    else emit("openUnit", todo.sourceId)
     return
   }
   if (action === "transfer-expert" || action === "approve-province-expert" || action === "request-expert") {
@@ -202,7 +224,7 @@ async function handle(todo: TodoItem, action: string) {
       ElMessage.warning("请先填写回复内容")
       return
     }
-    if (!await confirmAction(actionName(action), todo.title)) return
+    if (!await confirmAction(actionName(action, todo), todo.title)) return
     try {
       await handleExpertMention({ role: props.role, reply: expertReply.value })
       ElMessage.success("回复已提交并回填福建会商室")
@@ -227,7 +249,7 @@ async function handle(todo: TodoItem, action: string) {
     return
   }
   if (action === "confirm-tag") {
-    if (!await confirmAction(actionName(action), todo.title)) return
+    if (!await confirmAction(actionName(action, todo), todo.title)) return
     try {
       await resolveTag({ role: props.role, name: todo.sourceId, action: "confirm" })
       ElMessage.success("已确认为本省标签")
@@ -239,7 +261,7 @@ async function handle(todo: TodoItem, action: string) {
     return
   }
   if (["approve-tag", "keep-tag", "approve-type", "reject-type"].includes(action)) {
-    if (!await confirmAction(actionName(action), todo.title)) return
+    if (!await confirmAction(actionName(action, todo), todo.title)) return
     const taxonomyAction = ({ "approve-tag": "include-unified", "keep-tag": "keep-provincial", "approve-type": "approve-type", "reject-type": "reject-type" } as const)[action as "approve-tag" | "keep-tag" | "approve-type" | "reject-type"]
     try {
       await manageTaxonomy({ role: props.role, action: taxonomyAction, name: todo.sourceId, ...(todo.province ? { province: todo.province } : {}) })
@@ -257,7 +279,7 @@ async function handle(todo: TodoItem, action: string) {
       ElMessage.warning("请写出答复要点和依据")
       return
     }
-    if (!await confirmAction(actionName(action), todo.title)) return
+    if (!await confirmAction(actionName(action, todo), todo.title)) return
     try {
       if (action === "complete-supplement") await completeSupplement({ id: todo.sourceId, role: props.role, content: supplementDraft[todo.id] })
       else await confirmSupplement({ id: todo.sourceId, role: props.role, content: supplementDraft[todo.id] })
@@ -270,13 +292,13 @@ async function handle(todo: TodoItem, action: string) {
     return
   }
   let reason = ""
-  if (["reject-city", "reject-draft", "reject-share", "deny-access", "deny-document-access", "certify", "reject-expert", "return-expert"].includes(action)) {
+  if (["reject-city", "reject-draft", "reject-share", "reject-sharing", "deny-access", "deny-document-access", "certify", "reject-expert", "return-expert"].includes(action)) {
     try {
-      reason = (await ElMessageBox.prompt(action === "certify" ? "请填写认证意见或参数区间" : "请填写处理意见或退回原因", actionName(action), { inputValidator: value => !!value.trim() || "处理意见不能为空" })).value
+      reason = (await ElMessageBox.prompt(action === "certify" ? "请填写认证意见或参数区间" : "请填写处理意见或退回原因", actionName(action, todo), { inputValidator: value => !!value.trim() || "处理意见不能为空" })).value
     } catch {
       return
     }
-  } else if (!await confirmAction(actionName(action), todo.title)) {
+  } else if (!await confirmAction(actionName(action, todo), todo.title)) {
     return
   }
   try {
@@ -285,7 +307,7 @@ async function handle(todo: TodoItem, action: string) {
     } else if (action === "grant-document-access" || action === "deny-document-access") {
       await decideDocumentAccess(todo.sourceId, action === "grant-document-access", reason)
     } else {
-      await runTodoAction({ sourceId: todo.sourceId, candidateId: todo.candidateId, version: todo.version, action, reason })
+      await runTodoAction({ sourceId: todo.sourceId, candidateId: todo.candidateId, version: todo.version, updated: todo.updated, action, reviewDecision: action === "approve-province" ? todo.reviewDecision : undefined, reason })
     }
     ElMessage.success("处理完成，知识状态与流转记录已更新")
     await refresh()
@@ -337,7 +359,7 @@ async function confirmScope() {
   if (!await confirmAction("发布到通用库", `${activeTodo.value.title}；共享范围：${scopeMode.value === "全网" ? "全网" : chosenProvinces.value.join("、")}`)) return
   try {
     const action = activeTodo.value.category === "sharing" || activeTodo.value.category === "共享申请" ? "approve-sharing" : "publish"
-    await runTodoAction({ sourceId: activeTodo.value.sourceId, candidateId: activeTodo.value.candidateId, version: activeTodo.value.version, updated: activeTodo.value.updated, action })
+    await runTodoAction({ sourceId: activeTodo.value.sourceId, candidateId: activeTodo.value.candidateId, version: activeTodo.value.version, updated: activeTodo.value.updated, action, provinces: scopeMode.value === "指定省份" ? chosenProvinces.value : undefined })
     scopeDialog.value = false
     ElMessage.success("已发布到通用库")
     await refresh()
@@ -408,13 +430,13 @@ watch(todos, items => items.forEach((item) => {
             暂不提交
           </el-button>
           <el-button v-for="action in secondaryActions(todo)" :key="action" size="small" class="kb-list-action" :class="rejectActions.includes(action) ? 'kb-list-action--danger' : 'kb-list-action--secondary'" @click="handle(todo, action)">
-            {{ actionName(action) }}
+            {{ actionName(action, todo) }}
           </el-button>
-          <el-button v-if="todo.category === '共享申请' && todo.actions.some((action: string) => action === 'publish')" class="kb-list-action kb-list-action--secondary" size="small" @click="openScope(todo)">
+          <el-button v-if="clientMode ? todo.actions.some((action: string) => action === 'approve-sharing') && !!todo.shareProvinces?.length : todo.category === '共享申请' && todo.actions.some((action: string) => action === 'publish')" class="kb-list-action kb-list-action--secondary" size="small" @click="openScope(todo)">
             共享省份
           </el-button>
           <el-button v-for="action in todo.actions.filter((action: string) => primaryActions.includes(action))" :key="action" class="kb-list-action kb-list-action--primary" size="small" @click="handle(todo, action)">
-            {{ actionName(action) }}
+            {{ actionName(action, todo) }}
           </el-button>
         </div>
       </div>
@@ -455,11 +477,11 @@ watch(todos, items => items.forEach((item) => {
     </el-dialog>
     <el-dialog v-model="scopeDialog" title="选择共享范围" width="620px">
       <div class="kb-actions">
-        <el-button v-for="mode in ['全网', '指定省份']" :key="mode" :type="scopeMode === mode ? 'primary' : 'default'" @click="scopeMode = mode">
+        <el-button v-for="mode in clientMode ? ['指定省份'] : ['全网', '指定省份']" :key="mode" :type="scopeMode === mode ? 'primary' : 'default'" @click="scopeMode = mode">
           {{ mode }}
         </el-button>
       </div><el-checkbox-group v-if="scopeMode === '指定省份'" v-model="chosenProvinces" class="province-choices">
-        <el-checkbox v-for="province in provinces" :key="province" :value="province">
+        <el-checkbox v-for="province in clientMode ? activeTodo?.shareProvinces || [] : provinces" :key="province" :value="province">
           {{ province }}
         </el-checkbox>
       </el-checkbox-group><template #footer>

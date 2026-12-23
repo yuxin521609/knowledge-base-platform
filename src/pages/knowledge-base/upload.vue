@@ -1,10 +1,10 @@
 <script lang="ts" setup>
-import type { Library } from "./client/types"
+import type { DocumentRecord, Library } from "./client/types"
 import type { Candidate, KnowledgeDocument } from "./types"
 import { useRoute, useRouter } from "vue-router"
-import { clientMode, completeExtraction, getDocument, mockDocuments, reviewCandidate, startExtraction, uploadDocument } from "./api"
+import { clientMode, completeExtraction, getDocument, getPageFilters, mockDocuments, reviewCandidate, startExtraction, uploadDocument } from "./api"
 import { documentView } from "./client/adapter"
-import { getLibrary, upload as uploadClient } from "./client/api"
+import { extract, getDocument as getClientDocument, getLibrary, upload as uploadClient } from "./client/api"
 import DocumentReview from "./client/DocumentReview.vue"
 import { errorText } from "./client/http"
 import { confirmAction } from "./confirm"
@@ -22,26 +22,47 @@ const doc = ref<KnowledgeDocument>()
 const selectedFile = ref<File>()
 const fileName = ref("")
 const fileSize = ref("")
-const type = ref("常规报告")
+const type = ref(clientMode ? "" : "常规报告")
 const scenes = ref<string[]>(clientMode ? [] : ["月度运行分析"])
 const editingId = ref("")
 const editText = ref("")
 const busy = ref(false)
 const progressIndex = ref(0)
 const clientLibrary = ref<Library>()
-if (clientMode) {
-  getLibrary().then((data) => {
-    clientLibrary.value = data
-  }).catch(error => ElMessage.error(errorText(error)))
-}
+const documentTypes = ref<string[]>([])
+const existingDocumentId = typeof route.query.documentId === "string" ? route.query.documentId : ""
+const fromDocument = !!existingDocumentId
+const restartExtraction = route.query.mode === "reextract"
+const directExtract = clientMode && fromDocument && (route.query.mode === "extract" || restartExtraction)
+const fromNew = route.query.from === "new"
+const fromTodo = route.query.from === "todos"
+const fromManual = route.query.from === "manual"
+const fromUnits = route.query.from === "units"
+const backendDocument = ref<DocumentRecord>()
 const extractionStages = ["上传文档", "解析原文并生成候选知识"]
 
-const fromDocument = typeof route.query.documentId === "string"
-const fromNew = route.query.from === "new"
-const backLabel = fromNew ? "返回选择方式" : "返回文档库"
+if (clientMode) {
+  if (!fromDocument) {
+    getPageFilters().then(({ document_types: kinds = [] }) => {
+      documentTypes.value = kinds
+    }).catch(error => ElMessage.error(errorText(error)))
+  } else if (directExtract) {
+    getClientDocument(existingDocumentId).then((data) => {
+      backendDocument.value = data
+      doc.value = documentView(data)
+      fileName.value = data.filename
+    }).catch(error => ElMessage.error(errorText(error)))
+  } else {
+    step.value = 2
+    getLibrary().then((library) => {
+      clientLibrary.value = library
+    }).catch(error => ElMessage.error(errorText(error)))
+  }
+}
+const backLabel = fromNew ? "返回选择方式" : fromTodo ? "返回待办" : fromManual || fromUnits ? "返回知识列表" : "返回文档库"
 
 function goBack() {
-  return router.push(fromNew ? { path: "/knowledge-base", query: { tab: "units" } } : { path: "/knowledge-base", query: { tab: "documents" } })
+  return router.push({ path: "/knowledge-base", query: { tab: fromNew || fromManual || fromUnits ? "units" : fromTodo ? "todos" : "documents" } })
 }
 
 const confirmedCount = computed(() => doc.value?.candidates.filter(item => item.status === "confirmed").length || 0)
@@ -61,6 +82,11 @@ if (!clientMode && typeof route.query.documentId === "string") {
 function pickFile(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]
   if (!file) return
+  if (busy.value) return
+  if (clientMode) {
+    backendDocument.value = undefined
+    doc.value = undefined
+  }
   selectedFile.value = file
   fileName.value = file.name
   fileSize.value = `${(file.size / 1024 / 1024).toFixed(1)} MB`
@@ -81,25 +107,38 @@ async function start() {
     ElMessage.warning("请选择要上传的文件")
     return
   }
+  if (clientMode && !fromDocument && !backendDocument.value && !documentTypes.value.includes(type.value)) {
+    ElMessage.warning("请选择文档类型")
+    return
+  }
   busy.value = true
   try {
-    if (!await confirmAction(doc.value ? "按所选模板抽取" : "上传并智能抽取", fileName.value)) return
+    if (!await confirmAction(restartExtraction ? "重新抽取" : fromDocument ? "直接抽取" : "上传并智能抽取", fileName.value)) return
     if (clientMode) {
-      if (!selectedFile.value) {
-        ElMessage.warning("请选择文件")
+      const library = clientLibrary.value ?? await getLibrary()
+      clientLibrary.value = library
+      const current = backendDocument.value
+      const file = selectedFile.value
+      if (!current && !file) return
+      const provider = current?.restart_provider || current?.provider || library.extract_provider
+      if (!provider || !["intranet", "deepseek", "ollama"].includes(provider)) {
+        ElMessage.warning("后端未提供有效抽取服务配置")
         return
       }
-      const uploaded = await uploadClient(selectedFile.value, type.value, scenes.value[0])
-      doc.value = documentView(uploaded)
-      // 上传完成后仍停留在文档库 Tab 的内嵌流程中，保留来源参数，避免主页面按默认 Tab 渲染知识列表。
+      step.value = 1
+      progressIndex.value = current ? 1 : 0
+      const uploaded = file && !current ? await uploadClient(file, type.value) : current
+      if (!uploaded) return
+      backendDocument.value = uploaded
+      progressIndex.value = 1
+      const keepPublished = restartExtraction && (uploaded.state === "published" || !!uploaded.review_counts?.published || !!uploaded.receipts?.length)
+      const extracted = restartExtraction ? await extract(uploaded.id, provider, true, keepPublished) : await extract(uploaded.id, provider)
+      backendDocument.value = extracted
+      doc.value = documentView(extracted)
+      if (extracted.state !== "extracting") step.value = 2
       await router.replace({
         path: "/knowledge-base",
-        query: {
-          tab: "documents",
-          flow: "upload",
-          documentId: uploaded.id,
-          ...(fromNew ? { from: "new" } : {})
-        }
+        query: { tab: "documents", flow: "upload", documentId: uploaded.id, ...(fromNew ? { from: "new" } : {}) }
       })
       return
     }
@@ -199,13 +238,13 @@ async function finish() {
     </div>
     <h2>上传文档 → 智能抽取 → 校核入库</h2>
     <div class="step-list">
-      <span v-for="(label, index) in [fromDocument ? '确认文件' : '选择文件', '智能抽取', role === 'qz' || role === 'cf' ? '地市逐条确认' : '逐条校核入库']" :key="label" :class="{ active: step === index, done: step > index }">{{ index + 1 }} {{ label }}</span>
+      <span v-for="(label, index) in [fromDocument ? '确认抽取模板' : '选择文件', '智能抽取', role === 'qz' || role === 'cf' ? '地市逐条确认' : '逐条校核入库']" :key="label" :class="{ active: step === index, done: step > index }">{{ index + 1 }} {{ label }}</span>
     </div>
 
-    <section v-if="clientMode && (doc || route.query.documentId)" class="flow-card">
-      <DocumentReview :id="doc?.id || String(route.query.documentId)" :library="clientLibrary" />
+    <section v-if="clientMode && ((step === 2 && (doc || route.query.documentId)) || (step === 1 && doc && route.query.documentId))" v-show="step === 2" class="flow-card">
+      <DocumentReview :id="doc?.id || String(route.query.documentId)" :library="clientLibrary" :upload-flow="!fromTodo" :revision-candidate-id="fromUnits && typeof route.query.candidateId === 'string' ? route.query.candidateId : undefined" @finished="goBack" @loaded="state => { if (step === 1 && state !== 'extracting') step = 2 }" />
     </section>
-    <section v-else-if="step === 0" class="flow-card">
+    <section v-if="step === 0" class="flow-card">
       <div v-if="doc" class="document-summary">
         <strong>{{ doc.name }}</strong>
         <p class="flow-hint">
@@ -220,9 +259,13 @@ async function finish() {
         <label class="file-input">从本地选择文件<input type="file" accept=".pdf,.docx,.xlsx" @change="pickFile"></label>
         <span v-if="selectedFile" class="selected-file">已选择：{{ fileName }}</span>
       </div>
-      <div class="form-section" />
+      <div v-if="clientMode && !fromDocument" class="form-section">
+        <label>文档类型 <el-select v-model="type" placeholder="请选择文档类型">
+          <el-option v-for="kind in documentTypes" :key="kind" :label="kind" :value="kind" />
+        </el-select></label>
+      </div>
       <el-button type="primary" :loading="busy" @click="start">
-        {{ doc ? '直接抽取' : '上传并智能抽取' }}
+        {{ fromDocument ? '直接抽取' : '上传并智能抽取' }}
       </el-button>
     </section>
 
@@ -237,7 +280,7 @@ async function finish() {
       </div>
     </section>
 
-    <section v-else-if="doc" v-loading="busy" class="flow-card review-card">
+    <section v-else-if="!clientMode && doc" v-loading="busy" class="flow-card review-card">
       <div class="review-header">
         <strong>抽取结果：{{ doc.name }}</strong><span class="flow-hint">逐条确认、修改或丢弃，确认后为“本单位认可”级</span>
       </div>

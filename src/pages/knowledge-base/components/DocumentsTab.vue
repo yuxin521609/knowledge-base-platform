@@ -1,8 +1,9 @@
 <script lang="ts" setup>
+import type { PageFilters } from "../client/api"
 import type { DocumentView, RoleCode, UnitView } from "../types"
 import { Document, Grid, TrendCharts } from "@element-plus/icons-vue"
 import { useRouter } from "vue-router"
-import { clientMode, downloadDocument, getDocumentKnowledgeUnits, getDocuments, getDocumentStatistics, mockDocuments, requestDocumentAccess, syncPublishedDocuments } from "../api"
+import { clientMode, downloadDocument, getDocumentKnowledgeUnits, getDocuments, getDocumentStatistics, mockDocuments, syncPublishedDocuments } from "../api"
 import { documentView } from "../client/adapter"
 import { getDocument as getClientDocument, previewDocument } from "../client/api"
 import { documentStates, hostIdentity } from "../client/display"
@@ -53,12 +54,29 @@ const cards = computed(() => {
     { label: "本月被引用", value: `${statistics.value.citations} 次`, note: "累计被引用次数", icon: TrendCharts }
   ]
 })
-const filters = reactive({ lib: "all", type: "all", source: props.initialSource || "all" })
-const { items: docs, total, currentPage, loading, loadPage, refresh } = useInfinitePage(listRoot, async page =>
-  (await getDocuments({ role: props.role, ...filters, keyword: appliedSearch.value, page, pageSize: pageSize.value })).data)
+function documentSource(source?: string) {
+  return source === "经验成果库" && clientMode ? "experience_sync" : source || "all"
+}
+const filters = reactive({ lib: "all", type: "all", source: documentSource(props.initialSource) })
+const backendFilters = ref<PageFilters>({})
+const canUpload = ref<boolean>()
+const canSync = ref<boolean>()
+const { items: docs, total, currentPage, loading, loadPage, refresh } = useInfinitePage(listRoot, async (page) => {
+  const { data } = await getDocuments({ role: props.role, ...filters, keyword: appliedSearch.value, page, pageSize: pageSize.value })
+  canUpload.value = data.canUpload
+  canSync.value = data.canSync
+  if (data.filters) backendFilters.value = data.filters
+  return data
+})
 const ownLibrary = computed(() => clientMode ? hostIdentity().province : getOwnRegion()?.provinceName || ({ fj: "福建", qz: "福建", md: "蒙东", cf: "蒙东", hq: "通用库", ex: "" })[props.role])
-const libraryOptions = [{ value: "all", label: "全部库房" }, { value: "pub", label: "通用库" }, { value: "mine", label: "本省库" }]
-const sourceOptions = [["all", "全部"], ["本库上传", "本库上传"], ["经验成果库", "经验成果库同步"]]
+const libraryOptions = computed(() => [
+  { value: "all", label: "全部库房" },
+  ...(clientMode ? (backendFilters.value.visible_libraries || []).map(item => ({ value: item.scope, label: item.label })) : [{ value: "pub", label: "通用库" }, { value: "mine", label: "本省库" }])
+])
+const sourceOptions = computed(() => [
+  { code: "all", label: "全部" },
+  ...(clientMode ? backendFilters.value.sources || [] : [{ code: "本库上传", label: "本库上传" }, { code: "经验成果库", label: "经验成果库同步" }])
+])
 function searchDocuments() {
   appliedSearch.value = search.value.trim()
   void refresh()
@@ -161,29 +179,6 @@ async function downloadFile(doc: DocumentView) {
   }
 }
 
-async function requestAccess(doc: DocumentView) {
-  // Mock 会延迟模拟省级审核，真实接口的授权状态由后端返回。
-  if (doc.accessStatus === "granted") {
-    await openDetail(doc)
-    return
-  }
-  if (doc.accessStatus === "pending") return
-  if (!await confirmAction("申请文档授权", doc.name)) return
-  try {
-    await requestDocumentAccess(doc.id, props.role)
-    ElMessage.success(`已向${doc.lib}省公司申请授权`)
-    await refresh()
-    if (mockDocuments) {
-      window.setTimeout(() => {
-        refresh()
-        ElMessage.success(`${doc.lib}已审核通过，可查看内容`)
-      }, 2700)
-    }
-  } catch (error) {
-    ElMessage.error(errorText(error))
-  }
-}
-
 async function syncPublished() {
   // 从成果库同步新文档，随后刷新列表与首页概览。
   if (!await confirmAction("同步新发布成果", "经验成果库")) return
@@ -207,7 +202,7 @@ watch(() => props.role, () => {
   void loadStatistics()
 }, { immediate: true })
 watch(() => props.initialSource, (source) => {
-  filters.source = clientMode ? "all" : source || "all"
+  filters.source = documentSource(source)
   void refresh()
 })
 </script>
@@ -217,9 +212,9 @@ watch(() => props.initialSource, (source) => {
   <div class="documents-layout" v-loading="loading">
     <div class="module-heading">
       <div><h2>文档库</h2></div><div class="heading-actions">
-        <el-button :disabled="role === 'ex'" :loading="syncing" @click="syncPublished">
+        <el-button :disabled="canSync === false || role === 'ex'" :loading="syncing" @click="syncPublished">
           同步成果
-        </el-button><el-button type="primary" :disabled="role === 'ex'" @click="router.push({ path: '/knowledge-base', query: { tab: 'documents', flow: 'upload', from: 'new' } })">
+        </el-button><el-button type="primary" :disabled="canUpload === false || role === 'ex'" @click="router.push({ path: '/knowledge-base', query: { tab: 'documents', flow: 'upload' } })">
           ＋ 上传文档
         </el-button>
       </div>
@@ -245,7 +240,7 @@ watch(() => props.initialSource, (source) => {
     <div class="kb-filter documents-filter">
       <div class="document-filter-fields">
         <label class="document-filter-field"><span>库房</span><el-select v-model="filters.lib" class="document-filter-library"><el-option v-for="option in libraryOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></label>
-        <label class="document-filter-field"><span>来源</span><el-select v-model="filters.source" class="document-filter-source"><el-option v-for="option in sourceOptions" :key="option[0]" :label="option[1]" :value="option[0]" /></el-select></label>
+        <label class="document-filter-field"><span>来源</span><el-select v-model="filters.source" class="document-filter-source"><el-option v-for="option in sourceOptions" :key="option.code" :label="option.label" :value="option.code" /></el-select></label>
       </div>
       <el-input v-model="search" clearable placeholder="搜索" class="document-filter-keyword" @keyup.enter="searchDocuments" />
       <div class="document-filter-actions">
@@ -300,15 +295,13 @@ watch(() => props.initialSource, (source) => {
         </el-table-column>
         <el-table-column label="状态" width="118">
           <template #default="scope">
-            <span class="document-status" :data-status="scope.row.locked ? 'locked' : scope.row.status">{{ clientMode ? documentStates[scope.row.client?.state] || scope.row.client?.state : scope.row.locked ? '需授权' : scope.row.accessStatus === 'granted' ? '已授权' : scope.row.status }}</span>
+            <span class="document-status" :data-status="scope.row.locked ? 'locked' : scope.row.status">{{ clientMode ? scope.row.statusLabel || documentStates[scope.row.client?.state] || scope.row.client?.state : scope.row.locked ? '需授权' : scope.row.accessStatus === 'granted' ? '已授权' : scope.row.status }}</span>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="120" fixed="right">
           <template #default="scope">
-            <el-button v-if="scope.row.canExtract" size="small" class="kb-list-action" :class="[scope.row.status === '待抽取' ? 'kb-list-action--primary' : 'kb-list-action--secondary']" @click.stop="router.push({ path: '/knowledge-base', query: { tab: 'documents', flow: 'upload', documentId: scope.row.id } })">
-              {{ clientMode ? '详情 / 审核' : scope.row.status === '待逐条校核' ? '继续校核' : scope.row.status === '待抽取' ? '按模板抽取' : '重新抽取' }}
-            </el-button><el-button v-else-if="scope.row.lib !== ownLibrary && scope.row.lib !== '通用库' && role !== 'hq' && role !== 'ex'" class="kb-list-action kb-list-action--secondary" size="small" :disabled="scope.row.accessStatus === 'pending'" @click.stop="requestAccess(scope.row as DocumentView)">
-              {{ scope.row.accessStatus === 'pending' ? '待审核' : scope.row.accessStatus === 'granted' ? '查看' : '申请授权' }}
+            <el-button v-if="scope.row.canExtract" size="small" class="kb-list-action" :class="[scope.row.status === '待抽取' ? 'kb-list-action--primary' : 'kb-list-action--secondary']" @click.stop="router.push({ path: '/knowledge-base', query: { tab: 'documents', flow: 'upload', documentId: scope.row.id, mode: scope.row.status === '待抽取' ? 'extract' : 'reextract' } })">
+              {{ scope.row.status === '待抽取' ? '按模板抽取' : '重新抽取' }}
             </el-button>
           </template>
         </el-table-column>
@@ -321,9 +314,7 @@ watch(() => props.initialSource, (source) => {
           <div v-for="item in detailMeta" :key="item[0]">
             <span>{{ item[0] }}</span>{{ item[1] }}
           </div>
-        </div><el-button v-if="clientMode" type="primary" @click="router.push({ path: '/knowledge-base', query: { tab: 'documents', flow: 'upload', documentId: detail.id } })">
-          抽取 / 校核 / 审核
-        </el-button><h4>文件内容</h4><div class="document-body">
+        </div><h4>文件内容</h4><div class="document-body">
           {{ documentBody(detail) }}
         </div><el-button v-if="!mockDocuments && detail.hasFile" :loading="downloading" @click="downloadFile(detail)">
           下载原文件

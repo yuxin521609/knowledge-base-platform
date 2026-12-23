@@ -103,6 +103,8 @@ export interface Candidate {
     refer?: boolean
     manage?: boolean
   } | null
+  available_actions?: string[]
+  action_labels?: Record<string, string>
   published: boolean
   held: boolean
   issues?: string[]
@@ -149,6 +151,8 @@ export interface DocumentRecord extends Progress {
     publish?: boolean
   }
   candidates?: Candidate[]
+  bulk_items?: { candidate: string, version: string, decision: string }[]
+  can_finish?: boolean
   review_categories?: Category[]
   classification_level?: number | null
   review_counts?: {

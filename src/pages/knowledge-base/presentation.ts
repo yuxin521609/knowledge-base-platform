@@ -28,4 +28,17 @@ export function scopeFields(unit: KnowledgeUnit) {
   return { space: parts.join(" · ") || "—", dimension: dimension || "未标注" }
 }
 
-export const storedAt = (unit: KnowledgeUnit) => unit.createdAt?.slice(0, 10) || unit.log[0]?.[0] || "—"
+const storageTimeFormat = new Intl.DateTimeFormat("sv-SE", {
+  dateStyle: "short",
+  timeStyle: "medium",
+  timeZone: "Asia/Shanghai"
+})
+
+export function displayStorageTime(value?: string) {
+  if (!value) return "—"
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(value)) return value
+  const time = new Date(value)
+  return Number.isNaN(time.getTime()) ? "—" : storageTimeFormat.format(time)
+}
+
+export const storedAt = (unit: KnowledgeUnit) => displayStorageTime(unit.createdAt || unit.log[0]?.[0])

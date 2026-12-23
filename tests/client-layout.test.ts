@@ -5,8 +5,8 @@ import { createMemoryHistory, createRouter } from "vue-router"
 
 vi.setConfig({ testTimeout: 30000 })
 
-const calls = vi.hoisted(() => ({ search: vi.fn(), getLibrary: vi.fn(), getTaxonomy: vi.fn(), getCategories: vi.fn(), getDocuments: vi.fn(), getDocument: vi.fn(), previewDocument: vi.fn(), upload: vi.fn(), manualEntry: vi.fn(), ask: vi.fn(), request: vi.fn() }))
-vi.mock("@/pages/knowledge-base/client/api", async original => ({ ...await original<typeof import("@/pages/knowledge-base/client/api")>(), search: calls.search, getLibrary: calls.getLibrary, getTaxonomy: calls.getTaxonomy, getCategories: calls.getCategories, getDocuments: calls.getDocuments, getDocument: calls.getDocument, previewDocument: calls.previewDocument, upload: calls.upload, manualEntry: calls.manualEntry, ask: calls.ask }))
+const calls = vi.hoisted(() => ({ extract: vi.fn(), getDocumentPage: vi.fn(), search: vi.fn(), getLibrary: vi.fn(), getTaxonomy: vi.fn(), getCategories: vi.fn(), getDocuments: vi.fn(), getDocument: vi.fn(), previewDocument: vi.fn(), upload: vi.fn(), manualEntry: vi.fn(), ask: vi.fn(), request: vi.fn() }))
+vi.mock("@/pages/knowledge-base/client/api", async original => ({ ...await original<typeof import("@/pages/knowledge-base/client/api")>(), extract: calls.extract, getDocumentPage: calls.getDocumentPage, search: calls.search, getLibrary: calls.getLibrary, getTaxonomy: calls.getTaxonomy, getCategories: calls.getCategories, getDocuments: calls.getDocuments, getDocument: calls.getDocument, previewDocument: calls.previewDocument, upload: calls.upload, manualEntry: calls.manualEntry, ask: calls.ask }))
 vi.mock("@/http/axios", () => ({ request: calls.request }))
 vi.mock("@/pages/knowledge-base/confirm", () => ({ confirmAction: vi.fn().mockResolvedValue(true) }))
 let wrapper: VueWrapper | undefined
@@ -24,6 +24,8 @@ beforeEach(() => {
   calls.getDocument.mockResolvedValue(document)
   calls.previewDocument.mockResolvedValue({ text: "真实预览正文", truncated: false })
   calls.upload.mockResolvedValue(document)
+  calls.extract.mockResolvedValue({ ...document, state: "review" })
+  calls.getDocumentPage.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 10, has_more: false, filters: { document_types: ["常规报告", "专题报告"] } })
   calls.manualEntry.mockResolvedValue({ ...document, state: "review" })
   calls.search.mockResolvedValue({ state: "answerable", facts: [{ id: `card_${"a".repeat(64)}`, subject: "山东公司", relation: "售电量", object: "8亿千瓦时", kind: "observation", category_path: ["事实知识", "指标与数据"], library: "山东", citations: [{ filename: "真实文档.docx", quote: "售电量为8亿千瓦时" }] }] })
   calls.ask.mockResolvedValue({ state: "answerable", answer: "真实答复", facts: [], context: null })
@@ -214,62 +216,111 @@ it("文档类型使用后端更新后的字典名称", async () => {
   expect(page.findComponent(".document-filter-type").findAllComponents({ name: "ElOption" }).map(option => option.props("label"))).toEqual(["全部", "客户新增类型"])
 })
 
-async function renderForm(form: "upload" | "new") {
+async function renderForm(form: "upload" | "new", query = "mode=manual") {
   const { default: Page } = form === "upload" ? await import("@/pages/knowledge-base/upload.vue") : await import("@/pages/knowledge-base/new.vue")
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/knowledge-base/:form?", component: { template: "<div />" } }] })
-  await router.push(`/knowledge-base/${form}?mode=manual`)
+  await router.push(`/knowledge-base/${form}?${query}`)
   wrapper = mount(Page, { global: { plugins: [router] } })
   await flushPromises()
   return wrapper
 }
 
-it("上传只展示后端类型和场景，字典失败时不回填常规报告或示例标签", async () => {
-  calls.getTaxonomy.mockResolvedValue({ groups: { 文档类型: ["自定义报告"], 场景: ["自定义场景"] }, tags: [] })
+it("上传字典为空时不回填文档类型", async () => {
+  calls.getDocumentPage.mockResolvedValue({ filters: { document_types: [] } })
   const page = await renderForm("upload")
-  expect(page.text()).toContain("自定义报告")
-  expect(page.text()).toContain("自定义场景")
-  expect(page.text()).not.toContain("台风过境")
-  expect(page.text()).not.toContain("常规报告")
-  page.unmount()
-  calls.getTaxonomy.mockRejectedValue(new Error("字典未开放"))
-  const failed = await renderForm("upload")
-  expect(failed.text()).toContain("分类字典加载失败：字典未开放")
-  expect(failed.findAll(".form-section .choice-list button")).toHaveLength(0)
+  const type = page.getComponent({ name: "ElSelect" })
+  expect(type.findAllComponents({ name: "ElOption" })).toHaveLength(0)
+  expect(type.props("modelValue")).toBe("")
 })
 
-it("人工录入类型与二级分类仅展示后端分类树返回值", async () => {
+it("手动录入展示实际贡献人和日期，保存时上传并关联附件，再按结果进入待办", async () => {
+  sessionStorage.setItem("user_info", JSON.stringify({ role: "province", userName: "林工" }))
+  calls.getDocumentPage.mockResolvedValue({ filters: {
+    contributor: "后端其他名称",
+    classifications: [{ code: "F", path: ["事实知识"], level: 1 }, { code: "F.2", path: ["事实知识", "指标与数据"], level: 2 }],
+    regions: ["福建"],
+    document_types: ["常规报告"]
+  } })
+  calls.manualEntry.mockResolvedValue({ id: "d".repeat(64), next_view: "todos" })
   const page = await renderForm("new")
-  expect(page.findAll(".type-options button").map(button => button.text())).toEqual(["事实知识"])
-  const select = page.findAllComponents({ name: "ElSelect" })[0]!
-  expect(select.findAllComponents({ name: "ElOption" }).map(option => [option.props("label"), option.props("value")])).toEqual([["事实知识 / 指标与数据", "F.2"]])
-})
-
-it("实际人工新增页只提交接口定义字段，空选填字段省略并转入审核", async () => {
-  const page = await renderForm("new")
-  const inputs = page.findAllComponents({ name: "ElInput" })
-  for (const [index, value] of ["标题", "主体", "售电量", "8.00亿千瓦时"].entries()) {
-    await inputs[index]!.find("input").setValue(value)
-  }
-  await page.find(".manual-card textarea").setValue("售电量为8.00亿千瓦时。")
-  await page.findAll("button").find(item => item.text() === "保存")!.trigger("click")
+  const readonlyFields = page.findAll<HTMLInputElement>(".manual-meta-row--short input")
+  expect(readonlyFields[0].element.value).toBe("林工")
+  expect(readonlyFields[1].element.value).toMatch(/\d{4}/)
+  expect(readonlyFields.every(field => field.element.disabled)).toBe(true)
+  const select = page.findAllComponents({ name: "ElSelect" })[1]
+  expect(select.findAllComponents({ name: "ElOption" }).map(option => option.props("value"))).toEqual(["F.2"])
+  select.vm.$emit("update:modelValue", "F.2")
+  const file = new File(["原始来源"], "出处.docx")
+  const input = page.get("input[type='file']")
+  Object.defineProperty(input.element, "files", { value: [file] })
+  await input.trigger("change")
+  await page.get("input[placeholder='请输入知识单元标题']").setValue("售电量")
+  await page.get("textarea").setValue("售电量为 8 亿千瓦时。")
+  await page.findAll("button").find(item => item.text().trim() === "保存")!.trigger("click")
   await flushPromises()
-  expect(calls.manualEntry).toHaveBeenCalledExactlyOnceWith({ type: "事实知识", title: "标题", subject: "主体", relation: "售电量", object: "8.00亿千瓦时", content: "售电量为8.00亿千瓦时。" })
-  expect(calls.upload).not.toHaveBeenCalled()
-  expect(calls.request).not.toHaveBeenCalled()
-  expect(page.vm.$route.query.documentId).toBe("d".repeat(64))
+  expect(calls.upload).toHaveBeenCalledExactlyOnceWith(file, "常规报告")
+  expect(calls.manualEntry).toHaveBeenCalledWith(expect.objectContaining({
+    type: "事实知识",
+    category_branch: "F.2",
+    attachment_id: "d".repeat(64),
+    manual_meta: { scope: "福建", dimension: undefined, industry: undefined, entry_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }
+  }))
+  expect(page.vm.$route.query.tab).toBe("todos")
 })
 
-it("实际上传页提交File和后端文档类型，进入详情后等待明确启动抽取", async () => {
+it("手动录入需要核验时进入该文档的校核页", async () => {
+  calls.getDocumentPage.mockResolvedValue({ filters: { classifications: [{ code: "F", path: ["事实知识"], level: 1 }] } })
+  calls.manualEntry.mockResolvedValue({ id: "d".repeat(64), next_view: "units", review_warning: "正文需要核对" })
+  const page = await renderForm("new")
+  await page.get("input[placeholder='请输入知识单元标题']").setValue("售电量")
+  await page.get("textarea").setValue("数据待核对")
+  await page.findAll("button").find(item => item.text().trim() === "保存")!.trigger("click")
+  await flushPromises()
+  expect(calls.upload).not.toHaveBeenCalled()
+  expect(page.vm.$route.query).toMatchObject({ tab: "documents", flow: "upload", documentId: "d".repeat(64), from: "manual" })
+})
+
+it("新增上传使用选中的后端类型，并在同一次操作中启动抽取和进入校核", async () => {
   const page = await renderForm("upload")
+  const type = page.getComponent({ name: "ElSelect" })
+  expect(type.findAllComponents({ name: "ElOption" }).map(option => option.props("value"))).toEqual(["常规报告", "专题报告"])
+  expect(type.props("modelValue")).toBe("")
+  type.vm.$emit("update:modelValue", "专题报告")
   const file = new File(["原文"], "联调文件.docx")
   const input = page.find("input[type=\"file\"]")
   Object.defineProperty(input.element, "files", { value: [file] })
   await input.trigger("change")
   await page.findAll("button").find(item => item.text() === "上传并智能抽取")!.trigger("click")
   await flushPromises()
-  expect(calls.upload).toHaveBeenCalledExactlyOnceWith(file, "常规报告", undefined)
+  expect(calls.upload).toHaveBeenCalledExactlyOnceWith(file, "专题报告")
+  expect(calls.extract).toHaveBeenCalledExactlyOnceWith("d".repeat(64), "intranet")
+  expect(calls.upload.mock.invocationCallOrder[0]).toBeLessThan(calls.extract.mock.invocationCallOrder[0])
   expect(calls.getDocument).toHaveBeenCalledWith("d".repeat(64))
-  expect(calls.request).not.toHaveBeenCalled()
+  expect(page.find(".step-list .active").text()).toContain("逐条校核入库")
+  expect(page.text()).toContain("全部确认")
+  expect(page.text()).toContain("完成入库")
+})
+
+it("从文档库直接抽取使用已有文档，不重复上传", async () => {
+  const id = "d".repeat(64)
+  const page = await renderForm("upload", `documentId=${id}&mode=extract`)
+  expect(page.find("input[type='file']").exists()).toBe(false)
+  expect(page.text()).toContain("真实文档.docx")
+  await page.findAll("button").find(item => item.text() === "直接抽取")!.trigger("click")
+  await flushPromises()
+  expect(calls.upload).not.toHaveBeenCalled()
+  expect(calls.extract).toHaveBeenCalledExactlyOnceWith(id, "intranet")
+  expect(page.find(".step-list .active").text()).toContain("逐条校核入库")
+})
+
+it("重新抽取已入库文档时沿用原文件并保留已发布知识", async () => {
+  const id = "d".repeat(64)
+  calls.getDocument.mockResolvedValueOnce({ id, filename: "已入库文档.docx", kind: "常规报告", state: "published", count: 1, workflow: { role: "province", library: "山东", author: "甲" }, candidates: [] })
+  const page = await renderForm("upload", `documentId=${id}&mode=reextract`)
+  await page.findAll("button").find(item => item.text() === "直接抽取")!.trigger("click")
+  await flushPromises()
+  expect(calls.upload).not.toHaveBeenCalled()
+  expect(calls.extract).toHaveBeenCalledExactlyOnceWith(id, "intranet", true, true)
 })
 
 it("文档详情已入库预览仅展示published候选，缺失数量显示未提供", async () => {
@@ -288,4 +339,45 @@ it("文档详情已入库预览仅展示published候选，缺失数量显示未�
   expect(dialog.querySelector(".detail-units")?.textContent).toContain("已发布主体")
   expect(dialog.querySelector(".detail-units")?.textContent).not.toContain("未发布主体")
   expect(calls.previewDocument).toHaveBeenCalledWith("d".repeat(64))
+})
+
+it("点击分类只改变列表总数，知识状态须点击搜索后生效", async () => {
+  const backend = await import("@/pages/knowledge-base/client/api")
+  const load = vi.spyOn(backend, "getKnowledgePage").mockImplementation(async (query) => {
+    const filtered = query.review_level === "published"
+    const total = query.category_id ? (filtered ? 2 : 46) : (filtered ? 8 : 66)
+    return {
+      items: [],
+      page: 1,
+      page_size: Number(query.page_size),
+      total,
+      has_more: false,
+      statistics: { total, category_counts: { F: filtered ? 2 : 46, M: filtered ? 6 : 20 } },
+      filters: {
+        categories: [{ code: "F", label: "事实知识" }, { code: "M", label: "方法知识" }],
+        review_levels: [{ code: "published", label: "已入库" }],
+        origins: [],
+        visible_libraries: []
+      }
+    }
+  })
+  const page = await render()
+  const cards = () => page.findAll(".tc-val b").map(card => card.text())
+  expect(cards()).toEqual(["66", "46", "20"])
+  await page.findAll(".typecard")[1].trigger("click")
+  await flushPromises()
+  expect(cards()).toEqual(["66", "46", "20"])
+  expect(page.getComponent({ name: "ElPagination" }).props("total")).toBe(46)
+  load.mockClear()
+  page.findAllComponents({ name: "ElSelect" })[1].vm.$emit("update:modelValue", "published")
+  const keyword = page.get(".kb-filter-keyword input")
+  await keyword.setValue("售电量")
+  await keyword.trigger("keyup.enter")
+  await flushPromises()
+  expect(load).not.toHaveBeenCalled()
+  await page.findAll("button").find(button => button.text().trim() === "搜索")!.trigger("click")
+  await flushPromises()
+  expect(load).toHaveBeenLastCalledWith(expect.objectContaining({ review_level: "published", category_id: undefined, page_size: 1 }))
+  expect(cards()).toEqual(["8", "2", "6"])
+  expect(page.getComponent({ name: "ElPagination" }).props("total")).toBe(2)
 })

@@ -28,14 +28,16 @@ function localPage<T>(items: T[], page = 1, pageSize = 10): ApiResponseData<Page
 const typeByCode: Record<string, KnowledgeType> = { fact: "事实结论", mechanism: "因素机理", method: "分析方法", process: "流程知识", case: "研判案例", qa: "问答对" }
 const typeByLabel: Record<string, KnowledgeType> = { 事实知识: "事实结论", 事实结论: "事实结论", 推理知识: "因素机理", 因素机理: "因素机理", 方法知识: "分析方法", 分析方法: "分析方法", 流程知识: "流程知识", 案例与经验: "研判案例", 研判案例: "研判案例", 常见问答: "问答对", 问答对: "问答对" }
 const statusStage: Record<string, UnitStage> = { draft: "c0", city_recognized: "c1", province_recognized: "p", expert_certified: "p", published: "g", duplicate_review: "s" }
+const typeCodeAliases: Record<string, UnitTypeCode> = { F: "fact", M: "method", P: "process", I: "mechanism", C: "case", QA: "qa", 事实知识: "fact", 方法知识: "method", 流程知识: "process", 推理知识: "mechanism", 案例与经验: "case", 常见问答: "qa" }
 const actionMap: Record<string, UnitAction> = { sharing: "request-share" }
-const sourceCodes: Record<string, string> = { 直接录入: "manual", 本地上传: "local_upload", 经验成果同步: "experience_sync", 知识沉淀: "derived" }
 const documentStatusCodes: Record<string, string> = { "待抽取": "uploaded", "正在抽取": "extracting", "部分完成，待续跑": "partial", "抽取失败": "failed", "待逐条校核": "review", "发布中": "publishing", "已抽取": "published" }
 
-function unitFromBackend(item: backendApi.KnowledgePageItem): UnitView {
-  const type = typeByCode[item.knowledge_type || ""] || typeByLabel[item.category_label?.split(" /")[0] || ""] || "事实结论"
+function unitFromBackend(item: backendApi.KnowledgePageItem, filters?: backendApi.PageFilters): UnitView {
+  const type = typeByCode[typeCodeAliases[item.knowledge_type || ""] || item.knowledge_type || ""] || typeByLabel[item.category_label?.split(" /")[0] || ""] || "事实结论"
   const actions = (item.available_actions || []).map(action => actionMap[action]).filter(Boolean) as UnitAction[]
-  const log = (item.flow || []).map(entry => [entry.at || "", entry.reviewer || "", entry.action || "", entry.note || ""] as [string, string, string, string])
+  const availableActions = item.available_actions || []
+  const published = item.published === true || item.review_level === "published" || item.knowledge_state === "published"
+  const log = (item.history?.length ? item.history : item.flow || []).map(entry => [entry.at || "", entry.reviewer || "", entry.action || "", entry.note || ""] as [string, string, string, string])
   return {
     id: item.id,
     type,
@@ -44,8 +46,9 @@ function unitFromBackend(item: backendApi.KnowledgePageItem): UnitView {
     src: item.source_name || "—",
     scope: item.scope || "—",
     until: item.published_at || "—",
+    createdAt: item.published_at || undefined,
     by: item.author || "—",
-    lib: item.library_label || "—",
+    lib: item.library_label?.trim() || "—",
     subtype: item.category_label || "—",
     analysisDimension: item.dimension || "—",
     industry: item.industry,
@@ -57,13 +60,23 @@ function unitFromBackend(item: backendApi.KnowledgePageItem): UnitView {
     actions,
     locked: false,
     accessStatus: "none",
+    canReview: !published && (item.available_actions
+      ? availableActions.some(action => ["review", "recognize", "discard", "rejected", "approve_publish", "expert", "confirm", "approve", "approved", "submit_province"].includes(action))
+      : item.actions?.review === true),
+    revisionTarget: published && availableActions.includes("revise") && item.document_id && item.candidate_id
+      ? { documentId: item.document_id, candidateId: item.candidate_id }
+      : undefined,
+    flowNodes: item.flow_nodes,
     canAmend: false,
     flowStatus: item.review_level_label || item.recognition_level_label || "未提供",
-    client: { status: item.review_level_label || "未提供" }
+    client: {
+      status: item.review_level_label || filters?.review_levels?.find(option => option.code === item.review_level)?.label || "未提供",
+      source: item.origin_label || filters?.origins?.find(option => option.code === item.origin)?.label || "未提供"
+    }
   }
 }
 
-function documentFromBackend(item: backendApi.DocumentPageItem): DocumentView {
+function documentFromBackend(item: backendApi.DocumentPageItem, filters?: backendApi.PageFilters): DocumentView {
   const status: KnowledgeDocument["status"] = item.state === "uploaded" ? "待抽取" : item.state === "published" ? "已抽取" : "待逐条校核"
   const actions = item.available_actions || []
   return {
@@ -77,35 +90,21 @@ function documentFromBackend(item: backendApi.DocumentPageItem): DocumentView {
     extractedCount: item.review_counts?.published ?? item.count ?? null,
     status,
     size: item.size === undefined ? "—" : `${(item.size / 1048576).toFixed(2)} MB`,
-    source: item.source_label || "未提供",
+    statusLabel: item.state_label || filters?.states?.find(option => option.code === item.state)?.label,
+    source: item.source_label || filters?.sources?.find(option => option.code === item.source)?.label || "未提供",
     tags: [],
     candidates: [],
     locked: false,
-    canExtract: actions.includes("extract") || actions.includes("rerun_extract") || item.state === "uploaded",
+    canExtract: actions.includes("extract") || actions.includes("rerun_extract") || actions.includes("restart_extract") || item.state === "uploaded",
     hasFile: true,
     accessStatus: "none",
     client: item as unknown as import("./client/types").DocumentRecord
   }
 }
 
-function filterOptionsFromBackend(filters: Record<string, unknown> | undefined): UnitFilterOptions {
-  const list = (value: unknown) => Array.isArray(value)
-    ? value.map((item) => {
-        if (typeof item === "string") return { code: item, label: item, storedValue: item }
-        const raw = item as Record<string, unknown>
-        const code = String(raw.code ?? raw.value ?? raw.id ?? "")
-        const label = String(raw.label ?? raw.name ?? code)
-        return { code, label, storedValue: String(raw.value ?? raw.code ?? code) }
-      }).filter(item => item.code)
-    : []
-  const raw = filters || {}
-  return {
-    unitType: [{ code: "all", label: "全部", storedValue: "all" }, ...list(raw.knowledge_types || raw.types || raw.unit_types)],
-    libraryScope: [{ code: "all", label: "全部", storedValue: "all" }, ...list(raw.libraries || raw.scopes)],
-    qualityLevel: [{ code: "all", label: "全部", storedValue: "all" }, ...list(raw.review_levels || raw.quality_levels || raw.statuses)],
-    unitSource: [{ code: "all", label: "全部", storedValue: "all" }, ...list(raw.origins || raw.sources)],
-    unitStage: list(raw.stages)
-  }
+export async function getPageFilters() {
+  const { filters } = await backendApi.getDocumentPage({ page: 1, page_size: 1 })
+  return filters ?? {}
 }
 
 // 概览、分类和文档模板数据。
@@ -163,42 +162,35 @@ export function manageTaxonomy(input: TaxonomyActionInput) {
 }
 
 // 知识单元查询和操作。
-let filterOptionsRequest: Promise<ApiResponseData<UnitFilterOptions>> | undefined
-export function getUnitFilterOptions() {
-  if (!filterOptionsRequest) {
-    filterOptionsRequest = (clientMode
-      ? backendApi.getKnowledgePage({ page: 1, page_size: 1, review_level: "all" }).then(response => ({ code: 0, data: filterOptionsFromBackend(response.filters), message: "操作成功" }))
-      : useMock
-        ? Promise.resolve({ code: 0, data: unitFilterOptions, message: "操作成功" })
-        : Promise.reject(new Error("当前后端未提供知识筛选字典"))
-    ).then((response) => {
-      return response
-    }).catch((error) => {
-      filterOptionsRequest = undefined
-      throw error
-    })
-  }
-  return filterOptionsRequest
+export function getUnitFilterOptions(): Promise<ApiResponseData<UnitFilterOptions>> {
+  return useMock
+    ? Promise.resolve({ code: 0, data: unitFilterOptions, message: "操作成功" })
+    : Promise.reject(new Error("当前后端未提供知识筛选字典"))
 }
 
 export async function getKnowledgeUnits(filters: UnitFilters): Promise<ApiResponseData<UnitPage>> {
   if (clientMode) {
-    const source = filters.knowledgeSource && filters.knowledgeSource !== "all" ? sourceCodes[filters.knowledgeSource] || filters.knowledgeSource : undefined
+    const source = filters.knowledgeSource && filters.knowledgeSource !== "all" ? filters.knowledgeSource : undefined
     const response = await backendApi.getKnowledgePage({
       page: filters.page || 1,
       page_size: filters.pageSize || 10,
       keyword: filters.keyword,
-      scope: filters.lib === "pub" ? "common" : filters.lib === "mine" ? "local" : undefined,
+      scope: filters.lib && filters.lib !== "all" ? filters.lib : undefined,
       origin: source,
       review_level: filters.knowledgeStatus && filters.knowledgeStatus !== "all" ? filters.knowledgeStatus : "all",
-      knowledge_type: filters.type && filters.type !== "all" ? filters.type : undefined
+      category_id: filters.type && filters.type !== "all" ? filters.type : undefined
     })
     return {
       code: 0,
       data: {
-        items: response.items.map(unitFromBackend),
+        items: response.items.map(item => unitFromBackend(item, response.filters)),
         total: response.total,
-        counts: {},
+        filters: response.filters,
+        overviewTotal: response.statistics?.total ?? response.total,
+        counts: Object.fromEntries([
+          ...Object.entries(response.statistics?.by_knowledge_type || {}),
+          ...Object.entries(response.statistics?.category_counts || {})
+        ].map(([key, value]) => [typeCodeAliases[key] || key, value])),
         page: response.page,
         pageSize: response.page_size,
         hasMore: response.has_more
@@ -272,34 +264,37 @@ export function runKnowledgeAction(input: UnitActionInput) {
   return call<UnitView>({ url: `knowledge/units/${encodeURIComponent(id)}/actions`, method: "post", data }, () => mock.runKnowledgeActionApi(input))
 }
 
-export function runTodoAction(input: { sourceId: string, candidateId?: string, version?: string | number, action: string, reason?: string, expertIds?: string[], updated?: string, provinces?: string[] }) {
+export function runTodoAction(input: { sourceId: string, candidateId?: string, version?: string | number, action: string, reviewDecision?: string, reason?: string, expertIds?: string[], updated?: string, provinces?: string[] }) {
   if (!clientMode) return runKnowledgeAction({ id: input.sourceId, role: "fj", action: input.action as UnitAction, reason: input.reason })
   if (input.action === "publish") return backendApi.publishDocument(input.sourceId)
-  if (["approve-province", "confirm-city", "request-expert", "approve-province-expert", "reject-draft", "reject-city", "discard-city"].includes(input.action)) {
+  if (["recognize", "approve-province", "submit-province", "certify", "confirm-city", "request-expert", "approve-province-expert", "reject-draft", "reject-city", "discard-city"].includes(input.action)) {
     if (!input.candidateId || input.version === undefined) throw new Error("待办缺少候选编号或版本，无法提交审核")
-    const decision = input.action === "confirm-city" ? "confirm" : input.action === "request-expert" || input.action === "approve-province-expert" ? "expert" : input.action === "reject-draft" || input.action === "reject-city" ? "rejected" : input.action === "discard-city" ? "discard" : input.action === "approve-province" ? "approved" : "approve_publish"
-    return backendApi.reviewCandidate(input.sourceId, { candidate: input.candidateId, version: String(input.version), decision, note: input.reason, ...(input.expertIds?.length ? { expert_assignees: input.expertIds } : {}) })
+    const decision = input.action === "recognize" ? "recognize" : input.action === "confirm-city" ? "confirm" : input.action === "request-expert" || input.action === "approve-province-expert" ? "expert" : input.action === "reject-draft" || input.action === "reject-city" ? "rejected" : input.action === "discard-city" ? "discard" : ["approve-province", "submit-province", "certify"].includes(input.action) ? "approved" : "approve_publish"
+    return backendApi.reviewCandidate(input.sourceId, { candidate: input.candidateId, version: String(input.version), decision: input.reviewDecision || decision, note: input.reason, ...(input.expertIds?.length ? { expert_assignees: input.expertIds } : {}) })
   }
   if (["approve-sharing", "reject-sharing"].includes(input.action)) {
     if (!input.updated) throw new Error("共享待办缺少版本时间，无法提交审核")
-    return backendApi.reviewSharing(input.sourceId, { updated: input.updated, decision: input.action === "approve-sharing" ? "approved" : "rejected", note: input.reason })
+    return backendApi.reviewSharing(input.sourceId, { updated: input.updated, decision: input.action === "approve-sharing" ? "approved" : "rejected", note: input.reason, ...(input.provinces?.length ? { provinces: input.provinces } : {}) })
   }
   throw new Error("最新接口文档未提供该待办操作")
 }
 
-export function getDocuments(filters: DocumentFilters) {
+export function getDocuments(filters: DocumentFilters): Promise<ApiResponseData<Page<DocumentView> & { filters?: backendApi.PageFilters, canUpload?: boolean, canSync?: boolean }>> {
   if (clientMode) {
     return backendApi.getDocumentPage({
       page: filters.page || 1,
       page_size: filters.pageSize || 10,
       keyword: filters.keyword,
-      scope: filters.lib === "pub" ? "common" : filters.lib === "mine" ? "local" : undefined,
-      source: filters.source && filters.source !== "all" ? sourceCodes[filters.source] || filters.source : undefined,
+      scope: filters.lib && filters.lib !== "all" ? filters.lib : undefined,
+      source: filters.source && filters.source !== "all" ? filters.source : undefined,
       state: filters.status && filters.status !== "all" ? documentStatusCodes[filters.status] || filters.status : undefined
     }).then(response => ({
       code: 0,
       data: {
-        items: response.items.map(documentFromBackend),
+        items: response.items.map(item => documentFromBackend(item, response.filters)),
+        canUpload: response.can_upload,
+        canSync: response.can_sync,
+        filters: response.filters,
         total: response.total,
         page: response.page,
         pageSize: response.page_size,
@@ -440,30 +435,41 @@ function withTodoTags(response: ApiResponseData<Page<TodoItem>>): ApiResponseDat
 export function getTodos(role: RoleCode, page = 1, pageSize = 10) {
   if (clientMode) {
     return backendApi.getTodoPage({ page, page_size: pageSize, state: "pending" }).then((response) => {
-      const todoActionMap: Record<string, string> = { approve_publish: "publish", expert: "request-expert", rejected: "reject-draft", confirm: "confirm-city", approve: "approve-province" }
+      const todoActionMap: Record<string, string> = { revise: "revise-return", discard: "discard-city", approve_publish: "approve-province", expert: "request-expert", rejected: "reject-draft", confirm: "confirm-city", submit_province: "submit-province", approved: "approve-province", approve: "approve-province" }
       const items: TodoItem[] = response.items.map((item, index) => {
         const rawActions = item.available_actions || []
         const actionMapForTodo = item.category === "sharing" || item.category === "共享申请"
           ? { approve: "approve-sharing", approved: "approve-sharing", reject: "reject-sharing", rejected: "reject-sharing" }
-          : todoActionMap
+          : item.category === "candidate" ? todoActionMap : {}
+        function mapAction(action: string) {
+          if (item.category === "candidate" && ["approved", "approve"].includes(action)) {
+            if (item.stage === "city") return "submit-province"
+            if (item.stage === "expert") return "certify"
+          }
+          return actionMapForTodo[action] || action
+        }
         return {
           id: item.id || `${item.source_id}-${item.candidate_id || index}`,
           title: item.title,
           category: item.category,
+          categoryLabel: response.filters?.tasks?.find(task => task.code === item.category)?.label,
           sourceId: item.source_id,
           candidateId: item.candidate_id,
           version: item.version,
-          updated: item.updated,
+          updated: item.sharing?.updated ?? item.updated,
+          shareProvinces: item.share_provinces,
+          actionLabels: Object.fromEntries(Object.entries(item.action_labels || {}).map(([action, label]) => [mapAction(action), label])),
           rawActions,
-          actions: rawActions.map(action => actionMapForTodo[action] || action).filter(Boolean) as TodoItem["actions"],
+          reviewDecision: rawActions.includes("approve_publish") ? "approve_publish" : undefined,
+          actions: rawActions.map(mapAction) as TodoItem["actions"],
           status: item.task_label || item.category,
-          owner: String(item.owner_name || item.owner || "—"),
+          owner: String(item.owner_name || item.owner || item.author || "—"),
           content: item.content,
           note: item.note,
           checks: Array.isArray(item.check_results) ? item.check_results.map(check => String((check as Record<string, unknown>).label || "")) : undefined
         }
       })
-      return { code: 0, data: { items, total: response.total, page: response.page, pageSize: response.page_size, hasMore: response.has_more }, message: "操作成功" }
+      return { code: 0, data: { items, filters: response.filters, total: response.total, page: response.page, pageSize: response.page_size, hasMore: response.has_more }, message: "操作成功" }
     })
   }
   return call<Page<TodoItem>>(

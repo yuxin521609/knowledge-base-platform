@@ -1,9 +1,10 @@
 <script lang="ts" setup>
-import type { Category, ManualEntry } from "./client/types"
+import type { PageFilters } from "./client/api"
 import type { UnitFilterOptions, UnitTypeCode } from "./types"
 import { useRoute, useRouter } from "vue-router"
-import { clientMode, createKnowledgeUnit, getUnitFilterOptions } from "./api"
-import { getCategories } from "./client/api"
+import { getHostSession } from "@/auth/session"
+import { clientMode, createKnowledgeUnit, getPageFilters, getUnitFilterOptions } from "./api"
+import { getCategories, manualEntry, upload } from "./client/api"
 import { errorText } from "./client/http"
 import { confirmAction } from "./confirm"
 import { unitFilterOptions } from "./constants"
@@ -22,31 +23,37 @@ const typeOptions = ref<UnitFilterOptions["unitType"]>([])
 const values = ref<string[]>([])
 const saving = ref(false)
 const attachment = ref<File>()
-const clientFields = reactive({ title: "", subject: "", relation: "", object: "", content: "", time_text: "", source: "", scene: "", category_branch: "", scope: "全网" })
+const clientFields = reactive({ title: "", subject: "", relation: "", object: "", content: "", dimension: "", source: "", industry: "", category_branch: "", scope: "" })
 const manualFile = ref<File>()
+const manualAttachmentId = ref("")
 const manualFileInput = ref<HTMLInputElement>()
-const categories = ref<Category[]>([])
+const backendFilters = ref<PageFilters>({})
+const session = getHostSession()
+const contributor = typeof session?.userName === "string" ? session.userName.trim() : ""
+const entryTime = ref(new Date())
+const displayTime = computed(() => new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  dateStyle: "medium",
+  timeStyle: "medium"
+}).format(entryTime.value))
+const categories = computed(() => backendFilters.value.classifications || [])
 const manualCategories = computed(() => categories.value.filter(node => node.level === 1))
-const manualBranchOptions = computed(() => categories.value.filter(node => node.level === 2 && node.path[0] === categories.value.find(item => item.code === categoryCode.value)?.path[0]))
-const manualScopeOptions = ["全网", "福建", "蒙东", "江苏", "浙江", "广东", "山东", "河南", "河北", "安徽", "江西", "湖北", "湖南", "四川", "辽宁", "吉林", "黑龙江", "山西", "陕西", "重庆", "北京", "上海", "天津", "广西", "云南", "贵州", "甘肃", "新疆", "海南"]
-const manualIndustryOptions = ["全社会用电", "第一产业", "第二产业", "第三产业", "城乡居民生活", "工业", "制造业", "采矿业", "煤炭开采和洗选业", "石油和天然气开采业", "黑色金属矿采选业", "有色金属矿采选业", "农副食品加工业", "食品制造业", "酒、饮料和精制茶制造业", "烟草制品业", "纺织", "纺织服装、服饰业", "皮革、毛皮及制鞋业", "木材加工", "家具制造业", "造纸和纸制品业", "印刷业", "文教工美体育用品制造业", "石油、煤炭及其他燃料加工业", "化工", "化学原料和化学制品制造业", "医药制造业", "化学纤维制造业", "橡胶和塑料制品业", "非金属矿物制品业", "水泥制造", "平板玻璃制造", "钢铁（黑色金属）", "有色金属冶炼和压延加工业", "电解铝", "金属制品业", "通用设备制造业", "专用设备制造业", "汽车制造业", "新能源整车制造", "铁路、船舶、航空航天设备", "电气机械和器材制造业", "光伏设备及元器件制造", "锂离子电池制造", "计算机、通信和电子设备制造业", "仪器仪表制造业", "电力、热力生产和供应业", "燃气生产和供应业", "水的生产和供应业", "建筑业", "交通运输、仓储和邮政业", "充换电服务业", "信息传输、软件和信息技术服务业", "数据中心", "批发和零售业", "住宿和餐饮业", "金融业", "房地产业", "租赁和商务服务业", "公共服务及管理组织"]
-const clientTypes: Record<string, ManualEntry["type"]> = { fact: "事实知识", method: "方法知识", process: "流程知识", mechanism: "推理知识", case: "案例与经验", qa: "问答对" }
-getCategories().then((data) => {
-  categories.value = data.nodes
-  if (clientMode) {
-    typeOptions.value = Object.entries(clientTypes).map(([code, label]) => ({ code, label, storedValue: label }))
+const selectedCategory = computed(() => manualCategories.value.find(item => item.code === categoryCode.value))
+const manualBranchOptions = computed(() => categories.value.filter(node => node.level === 2 && node.path[0] === selectedCategory.value?.path[0]))
+
+if (clientMode) {
+  async function loadManualOptions() {
+    const filters = await getPageFilters()
+    backendFilters.value = filters
+    if (!filters.classifications?.length) backendFilters.value = { ...filters, classifications: (await getCategories()).nodes }
+    const requested = manualCategories.value.find(option => option.code === route.query.type || option.path[0] === route.query.type)
+    categoryCode.value = (requested || manualCategories.value[0])?.code || ""
+    clientFields.scope = filters.regions?.find(region => region === "全网") || filters.regions?.[0] || ""
   }
-  const requested = manualCategories.value.find(option => option.code === route.query.type || option.path[0] === route.query.type) || manualCategories.value[0]
-  categoryCode.value = requested?.code || ""
-  type.value = Object.entries(clientTypes).find(([, label]) => label === requested?.path[0])?.[0] as UnitTypeCode || ""
-}).catch(error => ElMessage.error(errorText(error)))
-watch(type, () => {
+  loadManualOptions().catch(error => ElMessage.error(errorText(error)))
+}
+watch(categoryCode, () => {
   clientFields.category_branch = ""
-})
-watch(categoryCode, (code) => {
-  clientFields.category_branch = ""
-  const category = categories.value.find(item => item.code === code)
-  type.value = Object.entries(clientTypes).find(([, label]) => label === category?.path[0])?.[0] as UnitTypeCode || ""
 })
 
 // 不同知识类型复用一套录入表单；字段顺序也决定保存时的正文顺序。
@@ -129,7 +136,16 @@ function pickAttachment(event: Event) {
 }
 
 function pickManualFile(event: Event) {
-  manualFile.value = (event.target as HTMLInputElement).files?.[0]
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ""
+  if (!file || saving.value) return
+  if (!/\.(docx|pdf|xlsx)$/i.test(file.name) || file.size > 15 * 1024 * 1024) {
+    ElMessage.warning("请选择 15 MiB 以内的 DOCX、PDF 或 XLSX 文件")
+    return
+  }
+  manualFile.value = file
+  manualAttachmentId.value = ""
 }
 
 function openManualFilePicker() {
@@ -143,7 +159,8 @@ function showUnconfigured() {
 async function save() {
   if (saving.value) return
   if (clientMode) {
-    if (!type.value || !typeOptions.value.some(option => option.code === type.value)) {
+    const categoryName = selectedCategory.value?.path[0]
+    if (!categoryName) {
       ElMessage.warning("请从后端分类字典选择知识类型")
       return
     }
@@ -151,20 +168,36 @@ async function save() {
       ElMessage.warning("请填写知识单元标题和内容")
       return
     }
+    const file = manualFile.value
+    const kinds = backendFilters.value.document_types || []
+    const kind = kinds.find(item => item === "常规报告") || kinds[0]
+    if (file && !manualAttachmentId.value && !kind) {
+      ElMessage.warning("后端未返回可用的附件文档类型")
+      return
+    }
     saving.value = true
     try {
-      if (!await confirmAction("保存并进入审核", clientFields.title)) return
-      await createKnowledgeUnit({
-        role,
-        type: type.value as UnitTypeCode,
-        title: clientFields.title,
-        content: clientFields.content,
-        src: clientFields.source || "人工录入",
-        scope: clientFields.scope,
-        categoryBranch: clientFields.category_branch
+      if (!await confirmAction("保存手动录入", clientFields.title)) return
+      if (file && !manualAttachmentId.value && kind) manualAttachmentId.value = (await upload(file, kind)).id
+      const { scope, dimension, industry } = clientFields
+      entryTime.value = new Date()
+      const entryDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", dateStyle: "short" }).format(entryTime.value)
+      const result = await manualEntry({
+        type: categoryName,
+        title: clientFields.title.trim(),
+        content: clientFields.content.trim(),
+        source: clientFields.source.trim() || undefined,
+        category_branch: clientFields.category_branch || undefined,
+        attachment_id: manualAttachmentId.value || undefined,
+        manual_meta: { scope: scope || undefined, dimension: dimension || undefined, industry: industry || undefined, entry_date: entryDate }
       })
-      ElMessage.success("已保存材料，请继续审核")
-      await router.push({ path: "/knowledge-base", query: { tab: "units" } })
+      if (result.id && (result.review_warning || result.candidate?.held)) {
+        if (result.review_warning) ElMessage.warning(result.review_warning)
+        await router.push({ path: "/knowledge-base", query: { tab: "documents", flow: "upload", documentId: result.id, from: "manual" } })
+      } else {
+        ElMessage.success("手动录入已保存")
+        await router.push({ path: "/knowledge-base", query: { tab: result.next_view === "todos" ? "todos" : "units" } })
+      }
     } catch (error) {
       ElMessage.error(errorText(error))
     } finally {
@@ -261,7 +294,7 @@ async function save() {
               <h3>标签选项</h3>
               <el-form-item label="出处">
                 <div class="manual-source-row">
-                  <el-input v-model="clientFields.source" maxlength="160" placeholder="未上传文件时，可在此填写文档来源信息" /><el-button class="manual-upload-button" @click="openManualFilePicker">
+                  <el-input v-model="clientFields.source" maxlength="160" placeholder="未上传文件时，可在此填写文档来源信息" /><el-button class="manual-upload-button" :disabled="saving" @click="openManualFilePicker">
                     上传文件
                   </el-button><input ref="manualFileInput" type="file" accept=".docx,.pdf,.xlsx" hidden @change="pickManualFile">
                 </div>
@@ -270,26 +303,26 @@ async function save() {
               <div class="manual-meta-row">
                 <el-form-item label="适用范围">
                   <el-select v-model="clientFields.scope" style="width: 100%">
-                    <el-option v-for="item in manualScopeOptions" :key="item" :label="item" :value="item" />
+                    <el-option v-for="item in backendFilters.regions || []" :key="item" :label="item" :value="item" />
                   </el-select>
                 </el-form-item>
                 <el-form-item label="分析维度">
-                  <el-select v-model="clientFields.time_text" style="width: 100%">
-                    <el-option label="日" value="日" /><el-option label="月" value="月" /><el-option label="季" value="季" /><el-option label="年" value="年" />
+                  <el-select v-model="clientFields.dimension" style="width: 100%">
+                    <el-option v-for="item in backendFilters.dimensions || []" :key="item" :label="item" :value="item" />
                   </el-select>
                 </el-form-item>
                 <el-form-item label="行业">
-                  <el-select v-model="clientFields.scene" filterable clearable style="width: 100%" placeholder="请选择行业">
-                    <el-option v-for="item in manualIndustryOptions" :key="item" :label="item" :value="item" />
+                  <el-select v-model="clientFields.industry" filterable clearable style="width: 100%" placeholder="请选择行业">
+                    <el-option v-for="item in backendFilters.industries || []" :key="item" :label="item" :value="item" />
                   </el-select>
                 </el-form-item>
               </div>
               <div class="manual-meta-row manual-meta-row--short">
                 <el-form-item label="贡献人">
-                  <el-input model-value="平台登录人" disabled />
+                  <el-input :model-value="contributor" placeholder="暂未取得登录人" disabled />
                 </el-form-item>
                 <el-form-item label="入库时间">
-                  <el-input model-value="当前时间" disabled />
+                  <el-input :model-value="displayTime" disabled />
                 </el-form-item>
               </div>
             </section>

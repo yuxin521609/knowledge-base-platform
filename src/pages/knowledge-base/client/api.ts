@@ -1,4 +1,4 @@
-import type { Answer, Category, Context, Correction, Decision, DocumentRecord, Feedback, Health, Library, ManualEntry, QaPair, Revision, SearchFilters, Sharing, Taxonomy } from "./types"
+import type { Answer, Candidate, Category, Context, Correction, Decision, DocumentRecord, Feedback, Health, Library, ManualEntry, QaPair, Revision, SearchFilters, Sharing, Taxonomy } from "./types"
 import { downloadBlob, json, send } from "./http"
 
 function resource(id: string, length = 64) {
@@ -44,6 +44,34 @@ export function getDocuments() {
   }))
 }
 
+export interface FilterOption {
+  code: string
+  label: string
+}
+
+export interface PageFilters {
+  categories?: FilterOption[]
+  classifications?: Category[]
+  dimensions?: string[]
+  document_types?: string[]
+  industries?: string[]
+  origins?: FilterOption[]
+  regions?: string[]
+  review_levels?: FilterOption[]
+  sources?: FilterOption[]
+  states?: FilterOption[]
+  tasks?: FilterOption[]
+  visible_libraries?: { scope: string, library: string, label: string }[]
+}
+
+interface FlowEvent {
+  stage?: string
+  action?: string
+  reviewer?: string
+  at?: string
+  note?: string
+}
+
 export interface KnowledgePageItem {
   id: string
   knowledge_id?: string | null
@@ -53,6 +81,7 @@ export interface KnowledgePageItem {
   content?: string
   category_label?: string
   knowledge_type?: string
+  origin?: string
   origin_label?: string
   library_label?: string
   source_name?: string
@@ -66,9 +95,13 @@ export interface KnowledgePageItem {
   review_level_label?: string
   recognition_level?: string
   recognition_level_label?: string
+  actions?: { review?: boolean }
   available_actions?: string[]
-  flow?: { stage?: string, action?: string, reviewer?: string, at?: string, note?: string }[]
-  flow_nodes?: unknown[]
+  published?: boolean
+  knowledge_state?: string
+  history?: FlowEvent[]
+  flow?: FlowEvent[]
+  flow_nodes?: { label: string, state: string }[]
   candidate?: unknown
   sharing?: unknown[]
 }
@@ -79,11 +112,11 @@ export interface KnowledgePageResponse {
   page_size: number
   total: number
   has_more: boolean
-  statistics?: Record<string, unknown>
+  statistics?: { total?: number, category_counts?: Record<string, number>, by_knowledge_type?: Record<string, number> }
   me?: Record<string, unknown>
   menus?: string[]
   pending_count?: number
-  filters?: Record<string, unknown>
+  filters?: PageFilters
   can_create?: boolean
   create_entries?: unknown[]
   share_provinces?: string[]
@@ -105,6 +138,7 @@ export interface DocumentPageItem {
   count?: number
   review_counts?: { pending?: number, approved?: number, rejected?: number, published?: number }
   state_label?: string
+  source?: string
   source_label?: string
   library_label?: string
   available_actions?: string[]
@@ -120,7 +154,7 @@ export interface DocumentPageResponse {
   me?: Record<string, unknown>
   menus?: string[]
   pending_count?: number
-  filters?: Record<string, unknown>
+  filters?: PageFilters
   can_upload?: boolean
   can_sync?: boolean
   schedule?: Record<string, unknown>
@@ -133,12 +167,16 @@ export interface TodoPageItem {
   id?: string
   category: string
   source_id: string
+  stage?: string
   candidate_id?: string
   version?: string | number
   title: string
   content?: string
   note?: string
   task_label?: string
+  action_labels?: Record<string, string>
+  sharing?: { updated?: string }
+  share_provinces?: string[]
   available_actions?: string[]
   check_results?: unknown[]
   experts?: unknown[]
@@ -156,7 +194,7 @@ export interface TodoPageResponse {
   me?: Record<string, unknown>
   menus?: string[]
   pending_count?: number
-  filters?: Record<string, unknown>
+  filters?: PageFilters
 }
 
 export const getTodoPage = (params: Record<string, unknown>) => send<TodoPageResponse>("/pages/todos", { params })
@@ -202,7 +240,7 @@ export function upload(file: File, kind: string, scene?: string) {
   const query = new URLSearchParams({ filename: file.name, kind, ...(scene ? { scene } : {}) })
   return send<DocumentRecord>(`/documents?${query}`, { method: "POST", data: file, transformRequest: [data => data], headers: { "Content-Type": "application/octet-stream" }, timeout: 160000 })
 }
-export const extract = (id: string, provider: Library["extract_provider"], restart = false) => json<DocumentRecord>(`${docPath(id)}/extract`, { provider, restart }, 12000, 180000)
+export const extract = (id: string, provider: Library["extract_provider"], restart = false, keepPublished = false) => json<DocumentRecord>(`${docPath(id)}/extract`, { provider, restart, ...(keepPublished ? { keep_published: true } : {}) }, 12000, 180000)
 export const getDocument = (id: string) => send<DocumentRecord>(`${docPath(id)}/workspace`)
 export function previewDocument(id: string) {
   return send<{
@@ -211,7 +249,14 @@ export function previewDocument(id: string) {
   }>(`${docPath(id)}/preview`)
 }
 export const originalPath = (id: string) => `${docPath(id)}/original`
-export const manualEntry = (body: Omit<ManualEntry, "subject" | "relation" | "object"> & Partial<Pick<ManualEntry, "subject" | "relation" | "object">>) => json<DocumentRecord>("/manual-form", body)
+interface ManualEntryResult extends DocumentRecord {
+  next_view?: string
+  review_warning?: string
+  candidate?: Candidate
+  review_level?: string
+}
+
+export const manualEntry = (body: Omit<ManualEntry, "type" | "subject" | "relation" | "object"> & { type: string } & Partial<Pick<ManualEntry, "subject" | "relation" | "object">>) => json<ManualEntryResult>("/manual-form", body)
 export function reviewCandidate(id: string, body: {
   candidate: string
   version: string
@@ -221,6 +266,9 @@ export function reviewCandidate(id: string, body: {
   expert_assignees?: string[]
 }) {
   return json<Decision>(`${docPath(id)}/review`, body)
+}
+export function batchReviewCandidates(id: string, items: NonNullable<DocumentRecord["bulk_items"]>) {
+  return json<{ success_count: number, failure_count: number }>(`${docPath(id)}/batch-review`, { items }, 262144)
 }
 export const reviseCandidate = (id: string, body: Revision) => json<DocumentRecord>(`${docPath(id)}/revise`, body, 262144)
 export function reviewCorrection(id: string, body: {
@@ -337,6 +385,7 @@ export function reviewSharing(id: string, body: {
   updated: string
   decision: "approved" | "rejected"
   note?: string
+  provinces?: string[]
 }) {
   return json<Sharing>(`/sharing/${resource(id)}/review`, body)
 }

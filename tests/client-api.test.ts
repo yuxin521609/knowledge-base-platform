@@ -250,3 +250,123 @@ describe("后端接口契约", () => {
     expect(() => citationPath(`/api/knowledge/documents/D1/file/download`)).toThrow()
   })
 })
+
+it("知识列表保留后端分类统计、分页和审核权限", async () => {
+  vi.stubEnv("VITE_CLIENT_KNOWLEDGE_BASE", "/api/v1/knowledge")
+  adapter.mockImplementationOnce(async config => ({
+    data: { data: {
+      items: [{ id: cardId, title: "售电量", knowledge_type: "F", actions: { review: true } }],
+      page: 2,
+      page_size: 10,
+      total: 65,
+      has_more: true,
+      statistics: { total: 70, category_counts: { F: 31 }, by_knowledge_type: { M: 12 } },
+      filters: { categories: [{ code: "F", label: "事实知识" }] }
+    } },
+    status: 200,
+    statusText: "OK",
+    headers: {},
+    config
+  }))
+  const { getKnowledgeUnits } = await import("@/pages/knowledge-base/api")
+  const { data } = await getKnowledgeUnits({ role: "fj", type: "F", lib: "local", knowledgeStatus: "province_recognized", knowledgeSource: "manual", page: 2, pageSize: 10 })
+  expect(data).toMatchObject({ total: 65, overviewTotal: 70, page: 2, pageSize: 10, counts: { fact: 31, method: 12 }, items: [{ canReview: true }] })
+  expect(adapter.mock.calls[0][0]).toMatchObject({ url: "/pages/units", params: { page: 2, page_size: 10, category_id: "F", scope: "local", review_level: "province_recognized", origin: "manual" } })
+})
+
+it("待办通过入库只审核当前候选", async () => {
+  vi.stubEnv("VITE_CLIENT_KNOWLEDGE_BASE", "/api/v1/knowledge")
+  adapter.mockImplementationOnce(async config => ({
+    data: { data: { items: [{ source_id: documentId, category: "candidate", candidate_id: "c01", version: "v02", title: "售电量", available_actions: ["approve_publish"], action_labels: { approve_publish: "通过入库" } }], page: 1, page_size: 10, total: 1, has_more: false } },
+    status: 200,
+    statusText: "OK",
+    headers: {},
+    config
+  }))
+  const { getTodos, runTodoAction } = await import("@/pages/knowledge-base/api")
+  const [todo] = (await getTodos("fj")).data.items
+  expect(todo.actions).toEqual(["approve-province"])
+  expect(todo.actionLabels).toEqual({ "approve-province": "通过入库" })
+  await runTodoAction({ sourceId: todo.sourceId, candidateId: todo.candidateId, version: todo.version, action: todo.actions[0], reviewDecision: todo.reviewDecision })
+  const [request] = adapter.mock.calls[1]
+  expect(request.url).toBe(`/documents/${documentId}/review`)
+  expect(JSON.parse(request.data)).toMatchObject({ candidate: "c01", version: "v02", decision: "approve_publish" })
+})
+
+it("文档库筛选提交后端枚举原值，并保留页面返回的字典", async () => {
+  vi.stubEnv("VITE_CLIENT_KNOWLEDGE_BASE", "/api/v1/knowledge")
+  const filters = {
+    visible_libraries: [{ scope: "local", library: "福建", label: "福建库" }],
+    sources: [{ code: "experience_sync", label: "经验成果库同步" }],
+    regions: ["全网", "福建"],
+    dimensions: ["月"],
+    industries: ["制造业"]
+  }
+  adapter.mockImplementationOnce(async config => ({
+    data: { data: { items: [], page: 1, page_size: 10, total: 0, has_more: false, filters } },
+    status: 200,
+    statusText: "OK",
+    headers: {},
+    config
+  }))
+  const { getDocuments } = await import("@/pages/knowledge-base/api")
+  const { data } = await getDocuments({ role: "fj", lib: "local", source: "experience_sync" })
+  expect(data).toMatchObject({ filters })
+  expect(adapter.mock.calls[0][0]).toMatchObject({ url: "/pages/documents", params: { scope: "local", source: "experience_sync" } })
+})
+
+it("待办地市提交和共享范围分别使用文档审核与共享审核接口", async () => {
+  vi.stubEnv("VITE_CLIENT_KNOWLEDGE_BASE", "/api/v1/knowledge")
+  const { runTodoAction } = await import("@/pages/knowledge-base/api")
+  await runTodoAction({ sourceId: documentId, candidateId: "c01", version: "v02", action: "submit-province" })
+  await runTodoAction({ sourceId: documentId, updated: "2026-12-16T09:00:00+00:00", action: "approve-sharing", provinces: ["江苏"] })
+  expect(adapter.mock.calls[0][0].url).toBe(`/documents/${documentId}/review`)
+  expect(JSON.parse(adapter.mock.calls[0][0].data)).toMatchObject({ candidate: "c01", version: "v02", decision: "approved" })
+  expect(adapter.mock.calls[1][0].url).toBe(`/sharing/${documentId}/review`)
+  expect(JSON.parse(adapter.mock.calls[1][0].data)).toMatchObject({ decision: "approved", provinces: ["江苏"] })
+})
+
+it("知识条目用真实入库时间转换为北京时间，保留后端库房名称", async () => {
+  vi.stubEnv("VITE_CLIENT_KNOWLEDGE_BASE", "/api/v1/knowledge")
+  adapter.mockImplementationOnce(async config => ({
+    data: { data: { items: [{ id: cardId, title: "测试", library_label: "福建库", citation_count: 12, review_level: "draft", published_at: "2026-12-23T05:39:37.240229+00:00", flow: [{ at: "2026-12-22" }] }], page: 1, page_size: 10, total: 1, has_more: false } },
+    status: 200,
+    statusText: "OK",
+    headers: {},
+    config
+  }))
+  const { getKnowledgeUnits } = await import("@/pages/knowledge-base/api")
+  const { storedAt } = await import("@/pages/knowledge-base/presentation")
+  const [unit] = (await getKnowledgeUnits({ role: "fj" })).data.items
+  expect(unit.lib).toBe("福建库")
+  expect(unit.cites).toBe(12)
+  expect(storedAt(unit)).toBe("2026-12-23 13:39:37")
+  expect(storedAt({ ...unit, createdAt: undefined })).toBe("2026-12-22")
+})
+
+it("已入库知识隐藏审核，并按后端权限给出修改入口和流转数据", async () => {
+  vi.stubEnv("VITE_CLIENT_KNOWLEDGE_BASE", "/api/v1/knowledge")
+  const flowNodes = [{ label: "省级录入", state: "done" }, { label: "省级审核", state: "done" }]
+  adapter.mockImplementationOnce(async config => ({
+    data: { data: {
+      items: [{ id: cardId, document_id: documentId, candidate_id: "c01", published: true, actions: { review: true }, available_actions: ["profile", "revise"], flow: [], flow_nodes: flowNodes, history: [{ action: "approve_publish", reviewer: "林工", at: "2026-12-23T05:44:18+00:00" }] }],
+      page: 1,
+      page_size: 10,
+      total: 1,
+      has_more: false
+    } },
+    status: 200,
+    statusText: "OK",
+    headers: {},
+    config
+  }))
+  const { getKnowledgeUnits } = await import("@/pages/knowledge-base/api")
+  const [unit] = (await getKnowledgeUnits({ role: "fj" })).data.items
+  expect(unit).toMatchObject({
+    canReview: false,
+    cites: 0,
+    revisionTarget: { documentId, candidateId: "c01" },
+    flowNodes,
+    log: [["2026-12-23T05:44:18+00:00", "林工", "approve_publish", ""]]
+  })
+})
