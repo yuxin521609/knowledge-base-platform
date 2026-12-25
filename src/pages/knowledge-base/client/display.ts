@@ -1,5 +1,5 @@
 import type { Candidate, DocumentRecord, Role } from "./types"
-import { getHostSession } from "@/auth/session"
+import { getKnowledgeSession } from "@/auth/session"
 import { displayStorageTime } from "../presentation"
 
 export const knowledgeTypes = ["事实知识", "方法知识", "流程知识", "推理知识", "案例与经验", "问答对"] as const
@@ -11,7 +11,7 @@ export const libraryName = (value?: string) => value === "common" ? "通用库" 
 export const dateTime = displayStorageTime
 export const fileSize = (bytes?: number) => bytes === undefined ? "—" : `${(bytes / 1024 / 1024).toFixed(2)} MB`
 export function hostIdentity() {
-  const session = getHostSession()
+  const session = getKnowledgeSession()
   const roles: Record<string, Role> = { province: "province", city: "city", hq: "hq", expert: "expert", admin: "admin", fj: "province", md: "province", qz: "city", cf: "city", ex: "expert" }
   const suppliedRole = String(session?.role || "")
   return { role: roles[suppliedRole], unknownRole: !!suppliedRole && !roles[suppliedRole], name: typeof session?.userName === "string" ? session.userName : "", province: typeof session?.provinceName === "string" ? session.provinceName : "" }

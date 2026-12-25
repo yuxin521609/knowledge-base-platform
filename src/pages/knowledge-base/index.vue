@@ -1,11 +1,11 @@
 <script lang="ts" setup>
 import type { RoleCode } from "./types"
 import { useRoute, useRouter } from "vue-router"
+import { ensureKnowledgeIdentity } from "@/auth/contact"
 import { isMicroApp, mockLogout } from "@/auth/session"
 import { clientMode, getOverview } from "./api"
 import { hostIdentity } from "./client/display"
 import DocumentsTab from "./components/DocumentsTab.vue"
-import OperationsAdminTab from "./components/OperationsAdminTab.vue"
 import TodosTab from "./components/TodosTab.vue"
 import UnitsTab from "./components/UnitsTab.vue"
 import NewTab from "./new.vue"
@@ -27,16 +27,15 @@ const roleLabel = computed(() => {
   const level = role.value === "hq" ? "总部" : role.value === "ex" ? "专家" : region.cityName ? "地市" : "省级"
   return `${region.organizationName} · ${level}`
 })
-const allTabs = ["qa", "units", "documents", "todos", "operations"] as const
+const allTabs = ["units", "documents", "todos"] as const
 const defaultTab = "units"
-const canViewOperations = computed(() => role.value === "hq" || (clientMode && identity.role === "admin"))
-const availableTabs = computed(() => allTabs.filter(tab => tab !== "qa" && (tab !== "operations" || canViewOperations.value)))
 function resolveTab(value: unknown) {
-  return typeof value === "string" && availableTabs.value.includes(value as typeof allTabs[number]) ? value : defaultTab
+  return typeof value === "string" && allTabs.includes(value as typeof allTabs[number]) ? value : defaultTab
 }
 const activeTab = ref(resolveTab(route.query.tab))
 const selectedUnitId = ref("")
 const shareRequested = ref(false)
+const identityReady = ref(!clientMode)
 const overview = ref<Awaited<ReturnType<typeof getOverview>>["data"]>()
 
 if (route.query.tab !== activeTab.value)
@@ -65,8 +64,6 @@ watch(role, () => {
   localStorage.setItem("kb-demo-role", role.value)
   selectedUnitId.value = ""
   shareRequested.value = false
-  if (activeTab.value === "operations" && !canViewOperations.value)
-    switchTab(defaultTab)
   refreshOverview()
 })
 watch(() => route.query.tab, (tab) => {
@@ -81,6 +78,13 @@ function logout() {
   router.replace("/login")
 }
 
+if (clientMode) {
+  void ensureKnowledgeIdentity().then(() => {
+    role.value = getKnowledgeRole()
+  }).finally(() => {
+    identityReady.value = true
+  })
+}
 refreshOverview()
 </script>
 
@@ -111,24 +115,21 @@ refreshOverview()
       </div>
     </div>
 
-    <el-card shadow="never" class="tabs-card">
+    <el-card v-if="identityReady" shadow="never" class="tabs-card">
       <el-tabs v-model="activeTab" class="business-tabs" :class="{ 'fixed-list-active': ['units', 'documents', 'todos'].includes(activeTab) && !route.query.flow }" @tab-change="tab => switchTab(String(tab))">
         <el-tab-pane label="知识" name="units" lazy>
           <NewTab v-if="activeTab === 'units' && route.query.flow === 'manual'" :key="`manual-${role}`" />
-          <UnitsTab v-else-if="activeTab === 'units'" :key="role" :role="role" :selected-id="selectedUnitId" :share-requested="shareRequested" @share-opened="shareRequested = false" @changed="refreshOverview" @open-todos="switchTab('todos')" />
+          <UnitsTab v-else :key="role" :role="role" :selected-id="selectedUnitId" :share-requested="shareRequested" @share-opened="shareRequested = false" @changed="refreshOverview" @open-todos="switchTab('todos')" />
         </el-tab-pane>
         <el-tab-pane label="文档库" name="documents" lazy>
           <UploadTab v-if="activeTab === 'documents' && route.query.flow === 'upload'" :key="`upload-${role}`" />
-          <DocumentsTab v-else-if="activeTab === 'documents'" :key="role" :role="role" :initial-source="route.query.source === 'experience' ? '经验成果库' : 'all'" @changed="refreshOverview" />
+          <DocumentsTab v-else :key="role" :role="role" :initial-source="route.query.source === 'experience' ? '经验成果库' : 'all'" @changed="refreshOverview" />
         </el-tab-pane>
         <el-tab-pane name="todos" lazy>
           <template #label>
             待办 <el-badge v-if="overview?.todoCount" :value="overview.todoCount" />
           </template>
-          <TodosTab v-if="activeTab === 'todos'" :key="role" :role="role" @open-unit="openUnit" @changed="refreshOverview" />
-        </el-tab-pane>
-        <el-tab-pane v-if="canViewOperations" label="运营" name="operations" lazy>
-          <OperationsAdminTab v-if="activeTab === 'operations'" :key="role" />
+          <TodosTab :key="role" :role="role" @open-unit="openUnit" @changed="refreshOverview" />
         </el-tab-pane>
       </el-tabs>
     </el-card>

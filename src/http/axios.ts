@@ -15,7 +15,8 @@ client.interceptors.request.use((config) => {
   const role = session?.role
   if (role) config.headers.set("X-Knowledge-Role", role === "province" ? "province" : role === "city" ? "city" : role)
   if (session && "userName" in session && typeof session.userName === "string") config.headers.set("X-Knowledge-Actor", session.userName)
-  if (session && "username" in session && typeof session.username === "string") config.headers.set("X-Knowledge-Actor", session.username)
+  if (session && !config.headers.has("X-Knowledge-Actor") && "persName" in session && typeof session.persName === "string") config.headers.set("X-Knowledge-Actor", session.persName)
+  if (session && !config.headers.has("X-Knowledge-Actor") && "username" in session && typeof session.username === "string") config.headers.set("X-Knowledge-Actor", session.username)
   if (session && "userId" in session && typeof session.userId === "string") config.headers.set("X-Knowledge-Identity", session.userId)
   if (session && "id" in session && typeof session.id === "string") config.headers.set("X-Knowledge-Identity", session.id)
   if (session && "provinceName" in session && typeof session.provinceName === "string") config.headers.set("X-Knowledge-Province", session.provinceName)
