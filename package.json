@@ -15,6 +15,7 @@
     "build:staging": "vue-tsc && vite build --mode staging",
     "build": "vue-tsc && vite build --mode production",
     "build:micro": "vue-tsc && vite build --mode micro",
+    "build:qiankun": "vue-tsc && vite build --mode qiankun",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "lint": "eslint --fix",

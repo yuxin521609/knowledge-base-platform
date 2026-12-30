@@ -9,8 +9,10 @@ import { defineConfig, loadEnv } from "vite"
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "")
   const micro = mode === "micro"
+  const qiankun = mode === "qiankun"
   return {
     base: env.VITE_PUBLIC_PATH || "/",
+    publicDir: qiankun ? resolve(__dirname, "deploy/qiankun") : undefined,
     resolve: { alias: { "@": resolve(__dirname, "src") } },
     server: { host: true, port: 3333, proxy: env.VITE_CLIENT_PROXY_TARGET ? { "/api/v1/knowledge": { target: env.VITE_CLIENT_PROXY_TARGET, changeOrigin: true } } : undefined },
     plugins: [
@@ -25,17 +27,17 @@ export default defineConfig(({ mode }) => {
         resolvers: [ElementPlusResolver({ importStyle: false })]
       })
     ],
-    build: micro
+    build: micro || qiankun
       ? {
-          outDir: "dist-micro",
+          outDir: qiankun ? "dist-qiankun" : "dist-micro",
           cssCodeSplit: false,
           rollupOptions: {
-            input: resolve(__dirname, "src/micro.ts"),
+            input: resolve(__dirname, qiankun ? "src/qiankun.ts" : "src/micro.ts"),
             preserveEntrySignatures: "strict",
             output: {
-              format: "system",
+              format: qiankun ? "iife" : "system",
               inlineDynamicImports: true,
-              entryFileNames: "knowledge-base.system.js",
+              entryFileNames: qiankun ? "knowledge-base.qiankun.js" : "knowledge-base.system.js",
               assetFileNames: asset => asset.names.some(name => name.endsWith(".css")) ? "knowledge-base.css" : "assets/[name]-[hash][extname]"
             }
           }

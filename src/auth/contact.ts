@@ -1,5 +1,5 @@
 import type { HostSession } from "./session"
-import { getAuthToken, getHostSession, getKnowledgeSession, saveKnowledgeSession } from "./session"
+import { getCachedKnowledgeSession, getHostAccessToken, getHostContactSource, getKnowledgeSession, saveKnowledgeSession } from "./session"
 
 type ContactRecord = Record<string, unknown>
 type KnowledgeRole = "city" | "province" | "hq" | "expert" | "admin"
@@ -14,25 +14,6 @@ function text(...values: unknown[]) {
 
 function valueOf(record: ContactRecord, ...keys: string[]) {
   return text(...keys.map(key => record[key]))
-}
-
-function readUserModel() {
-  try {
-    const value = JSON.parse(sessionStorage.getItem("USERMODEL") || "null") as unknown
-    return value && typeof value === "object" && !Array.isArray(value) ? value as HostSession : null
-  } catch {
-    return null
-  }
-}
-
-function samePerson(left: HostSession, right: HostSession) {
-  const leftAccount = text(left.account, left.userAccount)
-  const rightAccount = text(right.account, right.userAccount)
-  if (leftAccount && rightAccount) return leftAccount === rightAccount
-  const leftId = text(left.persId, left.userId)
-  const rightId = text(right.persId, right.userId)
-  if (leftId && rightId) return leftId === rightId
-  return text(left.persName, left.userName) === text(right.persName, right.userName)
 }
 
 function fallbackRole(role?: string): KnowledgeRole | undefined {
@@ -71,17 +52,18 @@ function regionFrom(record: ContactRecord, host: HostSession | null, field: "pro
 
 function mapContact(record: ContactRecord, host: HostSession): HostSession {
   const userId = valueOf(record, "persId", "userId", "contactsId") || host.userId
-  const userName = valueOf(record, "stfName", "persName") || host.userName || host.persName
+  const userName = valueOf(record, "stfName", "persName") || host.userName
   const role = contactRole(record, host.role)
-  const library = valueOf(record, "library", "libraryCode") || host.library
+  const library = valueOf(record, "library", "libraryCode") || text(host.library)
+  const provinceName = regionFrom(record, host, "province")
+  const cityName = regionFrom(record, host, "city")
   return {
-    ...host,
-    ...(userId ? { userId, ...(host.persId ? {} : { persId: userId }) } : {}),
-    ...(userName ? { userName, persName: userName } : {}),
-    ...(role ? { role } : {}),
-    ...(library ? { library } : {}),
-    ...(regionFrom(record, host, "province") ? { provinceName: regionFrom(record, host, "province") } : {}),
-    ...(regionFrom(record, host, "city") ? { cityName: regionFrom(record, host, "city") } : {})
+    userId,
+    userName,
+    role,
+    library,
+    provinceName,
+    cityName
   }
 }
 
@@ -92,8 +74,8 @@ function recordsFrom(body: unknown): ContactRecord[] {
   return Array.isArray(data.records) ? data.records.filter(item => item && typeof item === "object") as ContactRecord[] : []
 }
 
-async function loadContact(host: HostSession, persName: string, source: HostSession) {
-  const token = getAuthToken()
+async function loadContact(host: HostSession, persName: string, sourceKey: string) {
+  const token = getHostAccessToken()
   const response = await fetch(contactUrl, {
     method: "POST",
     credentials: "include",
@@ -103,32 +85,19 @@ async function loadContact(host: HostSession, persName: string, source: HostSess
   if (!response.ok) throw new Error(`通讯录接口请求失败（${response.status}）`)
   const records = recordsFrom(await response.json())
   const exact = records.filter(item => valueOf(item, "stfName", "persName") === persName)
-  const record = exact.length === 1 ? exact[0] : records.length === 1 ? records[0] : undefined
-  if (!record) return host
-  const session = mapContact(record, host)
-  saveKnowledgeSession(session, persName, text(source.persId, source.userId), text(source.account, source.userAccount))
+  if (exact.length !== 1 || getHostContactSource()?.key !== sourceKey) return host
+  const identity = mapContact(exact[0], host)
+  saveKnowledgeSession(identity, sourceKey)
   window.dispatchEvent(new Event("knowledge-base:identity-ready"))
-  return session
+  return { ...host, ...identity }
 }
 
 export function ensureKnowledgeIdentity() {
-  const userModel = readUserModel()
-  const persName = userModel && text(userModel.persName)
-  if (!userModel || !persName) return Promise.resolve(getHostSession())
-  const currentUserInfo = (() => {
-    try {
-      return JSON.parse(sessionStorage.getItem("user_info") || "null") as HostSession | null
-    } catch {
-      return null
-    }
-  })()
-  if (currentUserInfo && !samePerson(currentUserInfo, userModel)) sessionStorage.removeItem("user_info")
-  const host = getHostSession() || userModel
-  const source = [text(userModel.persId, userModel.userId), text(userModel.account, userModel.userAccount), persName].filter(Boolean).join("|")
-  if (identityPromise && identitySource === source) return identityPromise
-  const cached = getKnowledgeSession()
-  if (cached?.userId && cached?.role && cached.userName === persName) return Promise.resolve(cached)
-  identitySource = source
-  identityPromise = loadContact(host, persName, userModel).catch(() => host)
+  const source = getHostContactSource()
+  const host = getKnowledgeSession()
+  if (!source || !host || getCachedKnowledgeSession(source.key)) return Promise.resolve(host)
+  if (identityPromise && identitySource === source.key) return identityPromise
+  identitySource = source.key
+  identityPromise = loadContact(host, source.name, source.key).catch(() => host)
   return identityPromise
 }

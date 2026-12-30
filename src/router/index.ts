@@ -15,13 +15,14 @@ const routes = [
 
 /**
  * 创建路由实例。
- * 独立运行使用 hash，single-spa 使用 /eb/ 下的 history 路由；测试可传入 memory history。
+ * 子应用嵌入时使用主项目路由，直接访问 HTML 时使用 hash。
  */
 export function createKnowledgeRouter(history?: RouterHistory) {
+  const directAccess = import.meta.env.MODE === "qiankun" && !(window as Window & { __POWERED_BY_QIANKUN__?: boolean }).__POWERED_BY_QIANKUN__
   const router = createRouter({
-    history: history ?? (isMicroApp
+    history: history ?? (isMicroApp && !directAccess
       ? createWebHistory(import.meta.env.VITE_MICRO_ROUTE_BASE || "/eb/")
-      : createWebHashHistory(import.meta.env.VITE_PUBLIC_PATH)),
+      : createWebHashHistory(directAccess ? undefined : import.meta.env.VITE_PUBLIC_PATH)),
     routes
   })
 

@@ -19,13 +19,15 @@ let stylesheet: HTMLLinkElement | undefined
 export async function bootstrap() {}
 
 /** 创建样式、Vue 根节点和子应用路由，并挂载到主应用容器。 */
-export async function mount(props: MicroAppProps) {
+export async function mount(props: MicroAppProps, loadStylesheet = true) {
   if (!props.domElement) throw new Error("知识库子应用需要 domElement 挂载容器")
 
-  stylesheet = document.createElement("link")
-  stylesheet.rel = "stylesheet"
-  stylesheet.href = new URL(/* @vite-ignore */ "./knowledge-base.css", import.meta.url).href
-  document.head.append(stylesheet)
+  if (loadStylesheet) {
+    stylesheet = document.createElement("link")
+    stylesheet.rel = "stylesheet"
+    stylesheet.href = new URL(/* @vite-ignore */ "./knowledge-base.css", import.meta.url).href
+    document.head.append(stylesheet)
+  }
 
   root = document.createElement("div")
   root.style.height = "100%"

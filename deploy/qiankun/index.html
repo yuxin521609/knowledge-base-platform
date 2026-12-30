@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>知识库</title>
+    <link rel="stylesheet" href="./knowledge-base.css" />
+  </head>
+  <body>
+    <div id="knowledge-base-root" style="height: 100%"></div>
+    <script src="./knowledge-base.qiankun.js"></script>
+    <script>
+      if (!window.__POWERED_BY_QIANKUN__ && window["knowledge-base"]) {
+        window["knowledge-base"]
+          .bootstrap()
+          .then(() => window["knowledge-base"].mount({ container: document.body }))
+          .catch((error) => {
+            document.getElementById("knowledge-base-root").textContent = `知识库加载失败：${error.message || error}`
+          })
+      }
+    </script>
+  </body>
+</html>

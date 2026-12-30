@@ -1,6 +1,7 @@
 # Common
 dist
 dist-micro
+dist-qiankun
 node_modules
 .eslintcache
 vite.config.*.timestamp*

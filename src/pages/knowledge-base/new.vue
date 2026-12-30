@@ -2,7 +2,7 @@
 import type { PageFilters } from "./client/api"
 import type { UnitFilterOptions, UnitTypeCode } from "./types"
 import { useRoute, useRouter } from "vue-router"
-import { getHostSession } from "@/auth/session"
+import { getKnowledgeSession } from "@/auth/session"
 import { clientMode, createKnowledgeUnit, getPageFilters, getUnitFilterOptions } from "./api"
 import { getCategories, manualEntry, upload } from "./client/api"
 import { errorText } from "./client/http"
@@ -29,7 +29,7 @@ const manualFile = ref<File>()
 const manualAttachmentId = ref("")
 const manualFileInput = ref<HTMLInputElement>()
 const backendFilters = ref<PageFilters>({})
-const session = getHostSession()
+const session = getKnowledgeSession()
 const contributor = typeof session?.userName === "string" ? session.userName.trim() : ""
 const entryTime = ref(new Date())
 const displayTime = computed(() => displayStorageTime(entryTime.value.toISOString()))

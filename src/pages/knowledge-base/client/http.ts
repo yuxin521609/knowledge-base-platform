@@ -1,7 +1,7 @@
 import type { AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from "axios"
 import axios from "axios"
 import { ensureKnowledgeIdentity } from "@/auth/contact"
-import { getKnowledgeSession } from "@/auth/session"
+import { getHostAccessToken, getKnowledgeSession } from "@/auth/session"
 
 export const apiPrefix = "/api/v1/knowledge"
 const baseURL = (import.meta.env.VITE_CLIENT_KNOWLEDGE_BASE || apiPrefix).replace(/\/$/, "")
@@ -11,7 +11,7 @@ const client = axios.create({ baseURL, timeout: 30000, withCredentials: true })
 export async function applyKnowledgeHeaders(config: InternalAxiosRequestConfig) {
   await ensureKnowledgeIdentity()
   const workflow = /^\/(?:library|categories|taxonomy|pages(?:\/|$)|documents|manual-form|sharing|cards|duplicates|collaboration|feedback|qa-pairs|experts|achievements|operations)(?:[/?]|$)/.test(`/${(config.url || "").replace(/^\//, "")}`)
-  const token = workflow ? workflowToken || debugToken : debugToken
+  const token = getHostAccessToken() || (workflow ? workflowToken || debugToken : debugToken)
   if (token) config.headers.set("Authorization", `Bearer ${token}`)
   const session = getKnowledgeSession()
   const encodeHeader = (value: unknown) => typeof value === "string" && value ? encodeURIComponent(value) : undefined
@@ -19,7 +19,7 @@ export async function applyKnowledgeHeaders(config: InternalAxiosRequestConfig) 
   for (const name of ["Role", "Actor", "Identity", "Province", "City", "Library"]) config.headers.delete(`X-Knowledge-${name}`)
   if (role) config.headers.set("X-Knowledge-Role", role)
   const actor = encodeHeader(session?.userName ?? session?.persName ?? session?.username)
-  const identity = encodeHeader(session?.userId ?? session?.id)
+  const identity = encodeHeader(session?.userId)
   const province = encodeHeader(session?.provinceName)
   const city = encodeHeader(session?.cityName)
   const library = encodeHeader(session?.library)
@@ -38,7 +38,7 @@ export class ClientApiError extends Error {
     super(message)
   }
 }
-/** 默认由平台网关注入身份，开发时可显式配置联调 Token。 */
+/** 优先使用平台登录令牌，开发时可配置联调令牌。 */
 async function exchange<T>(path: string, config: AxiosRequestConfig = {}): Promise<AxiosResponse<T>> {
   try {
     return await client.request<T>({ ...config, url: path })
